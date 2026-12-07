@@ -12,9 +12,10 @@ import kotlinx.coroutines.launch
 
 /** Invisible trampoline for widget taps: decides at TAP time (using the freshest snapshot) where to go. */
 class LaunchActivity : ComponentActivity() {
+    companion object { const val EXTRA_WIDGET_HOST = "com.drivedash.widget.HOST" }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val host = intent?.data?.host
+        val host = intent?.data?.host ?: intent?.getStringExtra(EXTRA_WIDGET_HOST)
         lifecycleScope.launch {
             val s = Prefs(this@LaunchActivity).state.first()
             when (host) {
@@ -24,6 +25,8 @@ class LaunchActivity : ComponentActivity() {
                     else startActivity(Intent(this@LaunchActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 "go-weather" -> if (!Launchers.openWeather(this@LaunchActivity)) startActivity(Launchers.deepLink(this@LaunchActivity, "weather")
+                    .setClass(this@LaunchActivity, MainActivity::class.java))
+                "efficiency", "cost", "weather" -> startActivity(Launchers.deepLink(this@LaunchActivity, host)
                     .setClass(this@LaunchActivity, MainActivity::class.java))
             }
             finish()

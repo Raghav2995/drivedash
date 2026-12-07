@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.*
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -14,7 +16,8 @@ import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.provideContent
-import androidx.glance.color.ColorProvider
+import androidx.glance.color.ColorProvider as dayNightColorProvider
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 import androidx.glance.layout.*
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -26,10 +29,11 @@ import com.drivedash.util.*
 import com.drivedash.work.Scheduler
 import kotlinx.coroutines.flow.first
 
-private fun cp(day: Long, night: Long) = ColorProvider(day = Color(day), night = Color(night))
+private fun cp(day: Long, night: Long): GlanceColorProvider = dayNightColorProvider(day = Color(day), night = Color(night))
 private val Primary = cp(0xFF111827, 0xFFF3F5F9)
 private val Secondary = cp(0xFF5B6475, 0xFF9AA3B5)
 private val Accent = cp(0xFF006688, 0xFF7FD6FF)
+private val WidgetHostKey = ActionParameters.Key<String>(com.drivedash.LaunchActivity.EXTRA_WIDGET_HOST)
 private fun trafficColor(t: Traffic?) = when (t) {
     Traffic.CLEAR -> cp(0xFF1B8A4B, 0xFF5BD68A)
     Traffic.MODERATE -> cp(0xFFB26A00, 0xFFFFC857)
@@ -41,7 +45,7 @@ private fun trafficColor(t: Traffic?) = when (t) {
 class DriveDashWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = Prefs(context).state.first()
-        provideContent { GlanceTheme { WidgetContent(context, state) } }
+        provideContent { GlanceTheme { WidgetContent(state) } }
     }
 }
 
@@ -58,16 +62,16 @@ class RefreshAction : ActionCallback {
 }
 
 @Composable
-private fun T(text: String, size: Int, bold: Boolean = false, color: ColorProvider = Primary) =
+private fun T(text: String, size: Int, bold: Boolean = false, color: GlanceColorProvider = Primary) =
     Text(text, maxLines = 1, style = TextStyle(color = color, fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal))
 
 @Composable
-private fun RowScope.Tile(intent: android.content.Intent, content: @Composable ColumnScope.() -> Unit) {
+private fun RowScope.Tile(host: String, content: @Composable ColumnScope.() -> Unit) {
     Box(GlanceModifier.defaultWeight().fillMaxHeight().padding(3.dp)) {
         Column(
             modifier = GlanceModifier.fillMaxSize().padding(8.dp)
                 .background(ImageProvider(R.drawable.tile_bg))
-                .clickable(actionStartActivity(intent)),
+                .clickable(actionStartActivity(com.drivedash.LaunchActivity::class.java, actionParametersOf(WidgetHostKey to host))),
             verticalAlignment = Alignment.Vertical.CenterVertically,
             content = content,
         )
@@ -75,7 +79,7 @@ private fun RowScope.Tile(intent: android.content.Intent, content: @Composable C
 }
 
 @Composable
-private fun WidgetContent(ctx: Context, s: AppState) {
+private fun WidgetContent(s: AppState) {
     val snap = s.snapshot
     val route = snap.route
     val trip = snap.trip
@@ -85,7 +89,7 @@ private fun WidgetContent(ctx: Context, s: AppState) {
     Column(GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_bg)).padding(8.dp)) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
             // 1 — Navigation / commute (opens Google Maps to the CURRENT Home/Work destination, resolved at tap time)
-            Tile(Launchers.deepLink(ctx, "go-maps").setClass(ctx, com.drivedash.LaunchActivity::class.java)) {
+            Tile("go-maps") {
                 Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
                     Image(ImageProvider(R.drawable.ic_nav), "Navigate", GlanceModifier.size(12.dp), colorFilter = ColorFilter.tint(Accent))
                     Spacer(GlanceModifier.width(3.dp))
@@ -103,7 +107,7 @@ private fun WidgetContent(ctx: Context, s: AppState) {
                 }
             }
             // 2 — Predicted fuel economy
-            Tile(Launchers.deepLink(ctx, "efficiency")) {
+            Tile("efficiency") {
                 T("PREDICTED", 10, color = Secondary)
                 if (trip != null) {
                     T(fmtEff(trip.predictedEff), 20, true)
@@ -117,7 +121,7 @@ private fun WidgetContent(ctx: Context, s: AppState) {
                 } else { T("—", 20, true); T(if (v == null) "Set up vehicle" else "Add mileage", 11, color = Secondary) }
             }
             // 3 — Trip cost
-            Tile(Launchers.deepLink(ctx, "cost")) {
+            Tile("cost") {
                 T("TRIP COST", 10, color = Secondary)
                 when {
                     trip?.cost != null -> {
@@ -130,7 +134,7 @@ private fun WidgetContent(ctx: Context, s: AppState) {
                 }
             }
             // 4 — Weather (native weather app, else in-app page; resolved at tap time)
-            Tile(Launchers.deepLink(ctx, "go-weather").setClass(ctx, com.drivedash.LaunchActivity::class.java)) {
+            Tile("go-weather") {
                 val w = snap.weather
                 T("WEATHER", 10, color = Secondary)
                 if (w != null) {

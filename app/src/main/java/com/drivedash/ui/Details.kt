@@ -114,7 +114,6 @@ fun CostScreen(s: AppState, onBack: () -> Unit, openPrices: () -> Unit) = Page("
 @Composable
 fun WeatherScreen(s: AppState, onBack: () -> Unit) = Page("Weather", onBack) {
     val w = s.snapshot.weather
-    val ctx = LocalContext.current
     item {
         AppCard {
             if (w == null) Text("No weather data yet.") else {
@@ -127,6 +126,7 @@ fun WeatherScreen(s: AppState, onBack: () -> Unit) = Page("Weather", onBack) {
         }
     }
     item {
+        val ctx = LocalContext.current
         OutlinedButton({
             if (!Launchers.openWeather(ctx)) Toast.makeText(ctx, "No weather app found on this device", Toast.LENGTH_SHORT).show()
         }, Modifier.fillMaxWidth()) { Text("Open device weather app") }
@@ -135,41 +135,39 @@ fun WeatherScreen(s: AppState, onBack: () -> Unit) = Page("Weather", onBack) {
 
 @Composable
 fun WidgetScreen(s: AppState, onBack: () -> Unit, setEta: (Boolean) -> Unit) = Page("Widget", onBack) {
-    val ctx = LocalContext.current
-    var bg by remember { mutableStateOf(LocationProvider.hasBackground(ctx)) }
-    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { bg = it }
     item {
-        AppCard {
-            Label("Add to home screen")
-            Note("Long-press your home screen → Widgets → DriveDash (4×2). Each of the four sections opens its own destination.")
-            Spacer(Modifier.height(8.dp))
-            Button({
-                val mgr = AppWidgetManager.getInstance(ctx)
-                if (mgr.isRequestPinAppWidgetSupported)
-                    mgr.requestPinAppWidget(ComponentName(ctx, DriveDashWidgetReceiver::class.java), null, null)
-                else Toast.makeText(ctx, "Your launcher doesn't support pinning – add it from the widget picker", Toast.LENGTH_LONG).show()
-            }) { Text("Add widget") }
-        }
-    }
-    item {
-        AppCard {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) { Text("Show ETA clock time"); Note("Off shows the usual (no-traffic) duration instead.") }
-                Switch(s.settings.showEta, setEta)
+        val ctx = LocalContext.current
+        var bg by remember { mutableStateOf(LocationProvider.hasBackground(ctx)) }
+        val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { bg = it }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            AppCard {
+                Label("Add to home screen")
+                Note("Long-press your home screen → Widgets → DriveDash (4×2). Each of the four sections opens its own destination.")
+                Spacer(Modifier.height(8.dp))
+                Button({
+                    val mgr = AppWidgetManager.getInstance(ctx)
+                    if (mgr.isRequestPinAppWidgetSupported)
+                        mgr.requestPinAppWidget(ComponentName(ctx, DriveDashWidgetReceiver::class.java), null, null)
+                    else Toast.makeText(ctx, "Your launcher doesn't support pinning – add it from the widget picker", Toast.LENGTH_LONG).show()
+                }) { Text("Add widget") }
             }
-        }
-    }
-    item {
-        AppCard {
-            Label("Background updates")
-            Note("The widget refreshes about every 15 minutes via WorkManager (Android doesn't allow reliable 10-minute background tasks, and Doze or battery saver can delay it). Opening the app also refreshes immediately.")
-            Spacer(Modifier.height(8.dp))
-            Note(if (bg) "Background location is allowed, so the widget can update from your current position while the app is closed."
-                 else "Without \"Allow all the time\" location, background refreshes can only use your last known position; the widget still updates when you open the app. This permission is optional.")
-            if (!bg) Button({
-                if (Build.VERSION.SDK_INT >= 30) ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
-                else bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }) { Text("Allow background location") }
+            AppCard {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) { Text("Show ETA clock time"); Note("Off shows the usual (no-traffic) duration instead.") }
+                    Switch(s.settings.showEta, setEta)
+                }
+            }
+            AppCard {
+                Label("Background updates")
+                Note("The widget refreshes about every 15 minutes via WorkManager (Android doesn't allow reliable 10-minute background tasks, and Doze or battery saver can delay it). Opening the app also refreshes immediately.")
+                Spacer(Modifier.height(8.dp))
+                Note(if (bg) "Background location is allowed, so the widget can update from your current position while the app is closed."
+                     else "Without \"Allow all the time\" location, background refreshes can only use your last known position; the widget still updates when you open the app. This permission is optional.")
+                if (!bg) Button({
+                    if (Build.VERSION.SDK_INT >= 30) ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    else bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                }) { Text("Allow background location") }
+            }
         }
     }
 }
