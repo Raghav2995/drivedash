@@ -7,6 +7,12 @@ import com.drivedash.domain.*
 import com.drivedash.widget.DriveDashWidget
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import retrofit2.HttpException
 import java.io.IOException
 
@@ -15,6 +21,8 @@ import java.io.IOException
  * API-cost controls: the route call is skipped when the last route is < 8 min old, same destination and the
  * user moved < 300 m (unless forced); the weather call is skipped when < 9 min old. Failures keep cached data.
  */
+private data class LiveFuelPrices(val location: String, val values: Map<String, Price>)
+
 class RefreshEngine(private val ctx: Context) {
     private val prefs = Prefs(ctx)
     private val api = Api.get(ctx)
@@ -63,15 +71,89 @@ class RefreshEngine(private val ctx: Context) {
             }
         }
 
-        snap = snap.copy(
+        var livePrices = state.livePrices
+        var livePriceCity = state.livePriceCity
+        var livePriceFetchedAt = state.livePriceFetchedAt
+        val currentCity = snap.locName
+        val cityChanged = currentCity != null && fuelCityKey(currentCity) != fuelCityKey(livePriceCity)
+        if (currentCity != null && (force || cityChanged || livePriceFetchedAt == 0L || now - livePriceFetchedAt >= 6 * 60 * 60_000L)) {
+            fetchLiveFuelPrices(currentCity, now)?.let {
+                livePrices = it.values
+                livePriceCity = it.location
+                livePriceFetchedAt = now
+            }
+        }
+
+        val finalSnapshot = snap.copy(
             updatedAt = if (fix != null) now else old.updatedAt,
-            trip = TripCalculator.compute(state, snap.route),
             notice = notices.takeIf { it.isNotEmpty() }?.joinToString(" · "),
         )
-        prefs.update { it.copy(snapshot = snap, lastDest = dest ?: it.lastDest) }
+        prefs.update { latest ->
+            val merged = latest.copy(
+                snapshot = finalSnapshot,
+                lastDest = dest ?: latest.lastDest,
+                livePrices = livePrices,
+                livePriceCity = livePriceCity,
+                livePriceFetchedAt = livePriceFetchedAt,
+            )
+            merged.copy(snapshot = finalSnapshot.copy(trip = TripCalculator.compute(merged, finalSnapshot.route)))
+        }
         DriveDashWidget().updateAll(ctx)
     }
 
+    private suspend fun fetchLiveFuelPrices(city: String, now: Long): LiveFuelPrices? {
+        val apiCity = apiCityName(city)
+        val mitra = runCatching { api.apimitraFuel.city(apiCity) }.getOrNull()
+        if (mitra?.status == "ok") {
+            val updateAt = parseInstant(mitra.updatedAt ?: mitra.fetchedAt, now)
+            val values = buildMap {
+                (mitra.price?.petrol ?: mitra.petrol)?.priceValue()?.let { put(FuelType.PETROL.name, Price(it, updateAt, "API Mitra")) }
+                (mitra.price?.diesel ?: mitra.diesel)?.priceValue()?.let { put(FuelType.DIESEL.name, Price(it, updateAt, "API Mitra")) }
+            }
+            if (values.isNotEmpty()) return LiveFuelPrices(mitra.price?.location ?: mitra.location ?: apiCity, values)
+        }
+
+        val slug = ppacCitySlug(city) ?: return null
+        val response = runCatching { api.ppacFuel.latest() }.getOrNull() ?: return null
+        val data = response.data?.takeIf { response.success } ?: return null
+        val sourceDate = data.date.ifBlank { response.meta?.sourcePostedDate.orEmpty() }
+        val updated = parseDate(sourceDate, now)
+        val values = buildMap {
+            data.petrol[slug]?.let { put(FuelType.PETROL.name, Price(it, updated, "PPAC · $sourceDate")) }
+            data.diesel[slug]?.let { put(FuelType.DIESEL.name, Price(it, updated, "PPAC · $sourceDate")) }
+        }
+        return values.takeIf { it.isNotEmpty() }?.let { LiveFuelPrices(apiCity, it) }
+    }
+
+    private fun apiCityName(raw: String): String = when (fuelCityKey(raw)) {
+        "delhi" -> "Delhi"
+        "bangalore" -> "Bangalore"
+        "mumbai" -> "Mumbai"
+        "chennai" -> "Chennai"
+        "kolkata" -> "Kolkata"
+        else -> raw.substringBefore(",").trim()
+    }
+
+    private fun ppacCitySlug(raw: String): String? = when (fuelCityKey(raw)) {
+        "delhi" -> "delhi"
+        "mumbai" -> "mumbai"
+        "chennai" -> "chennai"
+        "kolkata" -> "kolkata"
+        else -> null
+    }
+
+    private fun kotlinx.serialization.json.JsonElement.priceValue(): Double? = runCatching {
+        (this as? JsonObject)?.get("price")?.jsonPrimitive?.content?.toDoubleOrNull()
+            ?: toString().trim('"').toDoubleOrNull()
+    }.getOrNull()
+
+    private fun parseInstant(value: String?, fallback: Long): Long =
+        value?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: fallback
+
+    private fun parseDate(value: String, fallback: Long): Long =
+        value.takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDate.parse(it).atStartOfDay(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli() }.getOrNull()
+        } ?: fallback
     /** Re-derive mileage & cost from cached route after vehicle / price edits (no network). */
     suspend fun recompute() {
         prefs.update { s -> s.copy(snapshot = s.snapshot.copy(trip = TripCalculator.compute(s, s.snapshot.route))) }

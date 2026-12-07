@@ -1,6 +1,7 @@
 package com.drivedash.domain
 
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 @Serializable
 enum class FuelType(val label: String, val unit: String, val priceUnit: String, val consumptionUnit: String) {
@@ -62,7 +63,7 @@ data class RouteInfo(
 data class TripEstimate(
     val predictedEff: Double, val baselineEff: Double, val baselineKind: String,
     val avgSpeedKmh: Double, val consumption: Double,
-    val cost: Double?, val priceUsed: Double?, val priceUpdated: Long?,
+    val cost: Double?, val priceUsed: Double?, val priceUpdated: Long?, val priceSource: String? = null,
 )
 
 @Serializable
@@ -76,7 +77,7 @@ data class Snapshot(
     val notice: String? = null,
 )
 
-@Serializable data class Price(val value: Double, val updated: Long)
+@Serializable data class Price(val value: Double, val updated: Long, val source: String = "Manual")
 @Serializable data class UiSettings(val showEta: Boolean = true)
 
 @Serializable
@@ -88,6 +89,20 @@ data class AppState(
     val snapshot: Snapshot = Snapshot(),
     val lastDest: Dest? = null,
     val settings: UiSettings = UiSettings(),
+    val livePrices: Map<String, Price> = emptyMap(),
+    val livePriceCity: String? = null,
+    val livePriceFetchedAt: Long = 0,
 )
 
+fun fuelCityKey(value: String?): String {
+    val key = value?.lowercase(Locale.ROOT)?.filter(Char::isLetterOrDigit).orEmpty()
+    return when {
+        key == "newdelhi" || key == "delhincr" || key.startsWith("newdelhi") -> "delhi"
+        key == "bengaluru" || key.startsWith("bangalore") -> "bangalore"
+        key == "bombay" || key.startsWith("mumbai") -> "mumbai"
+        key == "madras" || key.startsWith("chennai") -> "chennai"
+        key == "calcutta" || key.startsWith("kolkata") -> "kolkata"
+        else -> key
+    }
+}
 data class Fix(val lat: Double, val lng: Double, val accuracy: Float)

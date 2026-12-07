@@ -59,7 +59,14 @@ object TripCalculator {
         val (base, kind) = FuelEconomyPredictor.baseline(v) ?: return null
         val p = FuelEconomyPredictor.predict(v.fuel, base, route.distanceKm, route.durationMin, route.staticMin)
         val cons = FuelCostCalculator.consumption(route.distanceKm, p.efficiency)
-        val price = state.prices[v.fuel.priceKey().name]
-        return TripEstimate(p.efficiency, base, kind, p.avgSpeedKmh, cons, price?.let { cons * it.value }, price?.value, price?.updated)
+        val key = v.fuel.priceKey().name
+        val livePrice = state.livePrices[key]?.takeIf {
+            state.snapshot.locName == null || fuelCityKey(state.snapshot.locName) == fuelCityKey(state.livePriceCity)
+        }
+        val price = state.prices[key] ?: livePrice
+        return TripEstimate(
+            p.efficiency, base, kind, p.avgSpeedKmh, cons,
+            price?.let { cons * it.value }, price?.value, price?.updated, price?.source,
+        )
     }
 }

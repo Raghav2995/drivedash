@@ -2,3 +2,5 @@
 TOMTOM_API_KEY=YOUR_TOMTOM_KEY
 # Optional: route through your own backend proxy (recommended for a public release; then leave the key empty).
 # TOMTOM_BASE_URL=https://api.example.com/tomtom/
+# Optional: API Mitra key if your account/provider plan requires one.
+APIMITRA_API_KEY=YOUR_APIMITRA_KEY

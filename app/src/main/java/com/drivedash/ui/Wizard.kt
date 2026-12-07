@@ -9,12 +9,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.drivedash.data.Catalog
 import com.drivedash.domain.FuelType
 import com.drivedash.domain.Vehicle
+import kotlin.math.roundToInt
 
 private const val OTHER = "Other"
 
@@ -33,16 +36,18 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
     var nickname by remember { mutableStateOf(initial?.nickname ?: "") }
     var engine by remember { mutableStateOf(initial?.engine ?: "") }
     var trans by remember { mutableStateOf(initial?.transmission ?: "") }
-    var claimed by remember { mutableStateOf(initial?.claimedEfficiency?.toString() ?: "") }
-    var real by remember { mutableStateOf(initial?.userEfficiency?.toString() ?: "") }
+    var useClaimed by remember { mutableStateOf(initial?.claimedEfficiency != null) }
+    var useOwnAverage by remember { mutableStateOf(initial?.userEfficiency != null) }
+    var claimed by remember { mutableFloatStateOf(initial?.claimedEfficiency?.toFloat() ?: 18f) }
+    var real by remember { mutableFloatStateOf(initial?.userEfficiency?.toFloat() ?: 16f) }
 
     val brand = if (brandSel == OTHER) brandText.trim() else brandSel.orEmpty()
     val models = catalog.brands.firstOrNull { it.name == brandSel }?.models.orEmpty()
     val model = if (modelSel == OTHER) modelText.trim() else modelSel.orEmpty()
     val modelEntry = models.firstOrNull { it.name == modelSel }
     val year = if (yearSel == OTHER) yearText.toIntOrNull() else yearSel?.toIntOrNull()
-    val claimedV = claimed.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
-    val realV = real.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
+    val claimedV = claimed.toDouble().takeIf { useClaimed && it > 0 }
+    val realV = real.toDouble().takeIf { useOwnAverage && it > 0 }
     val unit = fuel?.unit ?: "km/l"
 
     val canNext = when (step) {
@@ -50,7 +55,7 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
         1 -> model.isNotBlank()
         2 -> year != null && year in 1980..2035
         3 -> fuel != null
-        else -> claimedV != null || realV != null
+        else -> true
     }
     val titles = listOf("Brand", "Model", "Year", "Fuel type", "Mileage & details")
 
@@ -66,8 +71,10 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                 onClick = {
                     if (step < 4) step++ else onSave(
                         Vehicle(brand, model, year!!, fuel!!, nickname.trim().ifBlank { null }, engine.trim().ifBlank { null },
-                            trans.trim().ifBlank { null }, claimedV, null, realV,
-                            source = if (realV != null) "Entered by you" else null,
+                            trans.trim().ifBlank { null }, claimedV,
+                            initial?.realWorldEfficiency?.takeIf { initial.brand == brand && initial.model == model && initial.year == year && initial.fuel == fuel },
+                            realV,
+                            source = initial?.source?.takeIf { initial.brand == brand && initial.model == model && initial.year == year },
                             imageUrl = initial?.imageUrl?.takeIf { initial.brand == brand && initial.model == model },
                             imageSource = initial?.imageSource?.takeIf { initial.brand == brand && initial.model == model }),
                     )
@@ -99,11 +106,17 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                 }
                 3 -> ChipPicker(FuelType.entries.map { it.label }, fuel?.label) { l -> fuel = FuelType.entries.first { it.label == l } }
                 else -> {
-                    Note("DriveDash does not guess your mileage. Enter your own average, or the brochure (claimed) figure — a claimed figure is discounted by 15% and always labelled as claimed.")
-                    OutlinedTextField(real, { real = it }, label = { Text("Your real-world average ($unit)") }, modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                    OutlinedTextField(claimed, { claimed = it }, label = { Text("Manufacturer-claimed ($unit, optional)") }, modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                    Note("Mileage is optional. DriveDash can use a public owner-reported reference when the make, model, year and fuel match. You can add your own average or the brochure figure below.")
+                    OptionalMileageSlider(
+                        title = "Your real-world average", unit = unit, value = real,
+                        enabled = useOwnAverage, onEnabledChange = { useOwnAverage = it }, fuel = fuel!!,
+                        onValueChange = { real = it },
+                    )
+                    OptionalMileageSlider(
+                        title = "Manufacturer claimed", unit = unit, value = claimed,
+                        enabled = useClaimed, onEnabledChange = { useClaimed = it }, fuel = fuel!!,
+                        onValueChange = { claimed = it },
+                    )
                     OutlinedTextField(nickname, { nickname = it }, label = { Text("Vehicle name (optional)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(engine, { engine = it }, label = { Text("Engine capacity (optional, e.g. 1.2 L)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Text("Transmission (optional)")
@@ -111,6 +124,57 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun OptionalMileageSlider(
+    title: String,
+    unit: String,
+    value: Float,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    fuel: FuelType,
+    onValueChange: (Float) -> Unit,
+) {
+    val (min, max) = when (fuel) {
+        FuelType.CNG -> 5f to 40f
+        FuelType.ELECTRIC -> 2f to 12f
+        FuelType.LPG -> 4f to 32f
+        else -> 4f to 40f
+    }
+    val step = 0.5f
+    val points = ((max - min) / step).toInt()
+    val haptic = LocalHapticFeedback.current
+    var lastTick by remember(title) { mutableIntStateOf(-1) }
+    AppCard {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(if (enabled) "${"%.1f".format(value)} $unit" else "Optional · not set",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = enabled, onCheckedChange = onEnabledChange)
+        }
+        if (enabled) {
+            Slider(
+                value = value.coerceIn(min, max),
+                onValueChange = { raw ->
+                    val index = ((raw - min) / step).roundToInt().coerceIn(0, points)
+                    if (index != lastTick) {
+                        lastTick = index
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onValueChange(min + index * step)
+                },
+                valueRange = min..max,
+                steps = points - 1,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("$min $unit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$max $unit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

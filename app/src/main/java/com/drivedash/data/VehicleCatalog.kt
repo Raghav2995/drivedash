@@ -9,8 +9,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * Bundled STARTER list (brand / model / approximate production years for the Indian market).
- * It intentionally contains NO mileage figures: claimed and real-world efficiency are entered by the user
- * (or added to this file only from a source you have verified). See README "Data sources".
+ * It intentionally contains NO hard-coded mileage figures: optional personal/claimed sliders and a
+ * source-labelled public owner-report lookup provide efficiency inputs when available. See README.
  */
 object VehicleCatalog {
     fun load(ctx: Context): Catalog = runCatching {

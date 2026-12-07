@@ -27,6 +27,7 @@ android {
 
         buildConfigField("String", "TOMTOM_API_KEY", "\"${prop("TOMTOM_API_KEY")}\"")
         buildConfigField("String", "TOMTOM_BASE_URL", "\"${prop("TOMTOM_BASE_URL", "https://api.tomtom.com/")}\"")
+        buildConfigField("String", "APIMITRA_API_KEY", "\"${prop("APIMITRA_API_KEY")}\"")
     }
 
     buildFeatures { compose = true; buildConfig = true }

@@ -45,7 +45,7 @@ object LocationProvider {
         if (!Geocoder.isPresent()) return@withContext null
         runCatching {
             Geocoder(ctx, Locale.getDefault()).getFromLocation(lat, lng, 1)?.firstOrNull()?.let {
-                it.subLocality ?: it.locality ?: it.featureName ?: it.getAddressLine(0)
+                it.locality ?: it.subLocality ?: it.featureName ?: it.getAddressLine(0)
             }
         }.getOrNull()
     }

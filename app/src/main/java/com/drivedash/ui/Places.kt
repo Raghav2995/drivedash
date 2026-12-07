@@ -25,7 +25,7 @@ fun PlacesScreen(s: AppState, vm: DriveViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
 
     Page("Home & Work", onBack) {
-        for (isHome in listOf(true, false)) item {
+        for (isHome in listOf(true, false)) {
             val p = if (isHome) s.home else s.work
             AppCard {
                 Label(if (isHome) "Home" else "Work")
@@ -44,7 +44,7 @@ fun PlacesScreen(s: AppState, vm: DriveViewModel, onBack: () -> Unit) {
                 }
             }
         }
-        item { Note("Within 1 km of Work the commute shows Home; within 1 km of Home it shows Work; elsewhere it heads to the opposite of whichever is nearer. Small GPS jitter won't flip the destination.") }
+        Note("Within 1 km of Work the commute shows Home; within 1 km of Home it shows Work; elsewhere it heads to the opposite of whichever is nearer. Small GPS jitter won't flip the destination.")
     }
 
     searchFor?.let { isHome ->

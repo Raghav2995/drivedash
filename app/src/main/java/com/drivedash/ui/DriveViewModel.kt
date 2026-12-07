@@ -5,8 +5,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.drivedash.data.*
 import com.drivedash.domain.*
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class DriveViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -31,11 +33,23 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         prefs.update { it.copy(vehicle = v) }
         engine().recompute()
         done()
-        // Best-effort photo lookup (Wikipedia); placeholder is shown if nothing is found.
-        if (v.imageUrl == null) fetchImage(v)?.let { url ->
-            prefs.update { s -> s.vehicle?.let { cur -> s.copy(vehicle = cur.copy(imageUrl = url, imageSource = "Wikipedia")) } ?: s }
-        }
         refresh(true)
+        // Photo and mileage lookups run after saving, so neither blocks setup or is required.
+        val image = if (v.imageUrl == null) fetchImage(v) else null
+        val reference = if (v.realWorldEfficiency == null) fetchReferenceMileage(v) else null
+        if (image != null || reference != null) {
+            prefs.update { s ->
+                val current = s.vehicle ?: return@update s
+                if (!sameVehicle(current, v)) return@update s
+                s.copy(vehicle = current.copy(
+                    imageUrl = current.imageUrl ?: image,
+                    imageSource = current.imageSource ?: image?.let { "Wikipedia" },
+                    realWorldEfficiency = current.realWorldEfficiency ?: reference?.first,
+                    source = current.source ?: reference?.second,
+                ))
+            }
+            engine().recompute()
+        }
     }
 
     private suspend fun fetchImage(v: Vehicle): String? {
@@ -44,12 +58,78 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
             val r = runCatching { api.wiki.summary(c) }.getOrNull() ?: continue
             if (r.type == "standard" && r.thumbnail != null) return r.thumbnail.source
         }
+        for (q in candidates.map { "$it car" }) {
+            val result = runCatching { api.wiki.search(query = q) }.getOrNull() ?: continue
+            result.query?.pages?.firstNotNullOfOrNull { it.thumbnail?.source }?.let { return it }
+        }
         return null
+    }
+
+    /** FuelEconomy.gov My MPG data consists of voluntary US owner reports, so only a close exact match is used. */
+    private suspend fun fetchReferenceMileage(v: Vehicle): Pair<Double, String>? {
+        if (v.fuel !in setOf(FuelType.PETROL, FuelType.DIESEL, FuelType.HYBRID_PETROL, FuelType.HYBRID_DIESEL)) return null
+        val makeNames = listOf(v.brand, v.brand.removePrefix("Maruti "), v.brand.replace("Maruti Suzuki", "Suzuki"))
+            .map { it.trim() }.distinct()
+        for (make in makeNames) {
+            val options = runCatching { api.epaMpg.options(v.year, make, v.model) }.getOrNull() ?: continue
+            for (option in options.optionEntries()) {
+                val id = option.string("value") ?: continue
+                val vehicle = runCatching { api.epaMpg.vehicle(id) }.getOrNull() ?: continue
+                if (!vehicle.matchesFuel(v.fuel)) continue
+                val summary = runCatching { api.epaMpg.sharedSummary(id) }.getOrNull() ?: continue
+                val avgMpg = summary.findNumber("avgMpg") ?: continue
+                val reports = summary.findNumber("recordCount")?.toInt() ?: 0
+                if (avgMpg <= 0 || reports < 2) continue
+                val kmPerUnit = avgMpg * (1.609344 / 3.785411784)
+                return kmPerUnit to "FuelEconomy.gov My MPG · $reports US owner reports"
+            }
+        }
+        return null
+    }
+
+    private fun sameVehicle(a: Vehicle, b: Vehicle) = a.brand == b.brand && a.model == b.model && a.year == b.year && a.fuel == b.fuel
+
+    private fun JsonElement.optionEntries(): List<JsonElement> = when (this) {
+        is JsonArray -> toList()
+        is JsonObject -> when (val menu = get("menuItem")) {
+            is JsonArray -> menu.toList()
+            is JsonObject -> listOf(menu)
+            else -> listOf(this)
+        }
+        else -> emptyList()
+    }
+
+    private fun JsonElement.string(key: String): String? =
+        (this as? JsonObject)?.get(key)?.jsonPrimitive?.contentOrNull
+
+    private fun JsonElement.findNumber(key: String): Double? = when (this) {
+        is JsonObject -> get(key)?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            ?: values.firstNotNullOfOrNull { it.findNumber(key) }
+        is JsonArray -> firstNotNullOfOrNull { it.findNumber(key) }
+        else -> null
+    }
+
+    private fun JsonElement.matchesFuel(fuel: FuelType): Boolean {
+        val obj = this as? JsonObject ?: return false
+        val fuels = listOfNotNull(obj["fuelType1"], obj["fuelType2"])
+            .mapNotNull { it.jsonPrimitive.contentOrNull?.lowercase(Locale.ROOT) }
+        val hasElectric = fuels.any { it.contains("electric") }
+        val hasGasoline = fuels.any { it.contains("gasoline") || it.contains("regular") || it.contains("premium") }
+        val hasDiesel = fuels.any { it.contains("diesel") }
+        return when (fuel) {
+            FuelType.PETROL -> hasGasoline && !hasElectric
+            FuelType.DIESEL -> hasDiesel && !hasElectric
+            FuelType.HYBRID_PETROL -> hasGasoline && hasElectric
+            FuelType.HYBRID_DIESEL -> hasDiesel && hasElectric
+            FuelType.ELECTRIC -> hasElectric && !hasGasoline && !hasDiesel
+            FuelType.CNG -> fuels.any { it.contains("cng") || it.contains("natural gas") }
+            FuelType.LPG -> fuels.any { it.contains("lpg") || it.contains("propane") }
+        }
     }
 
     fun savePrices(values: Map<FuelType, Double>) = viewModelScope.launch {
         val now = System.currentTimeMillis()
-        prefs.update { s -> s.copy(prices = s.prices + values.map { (k, v) -> k.name to Price(v, now) }) }
+        prefs.update { s -> s.copy(prices = values.map { (k, v) -> k.name to Price(v, now) }.toMap()) }
         engine().recompute()
     }
 

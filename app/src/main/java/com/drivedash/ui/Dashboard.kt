@@ -80,8 +80,11 @@ private fun VehicleCard(v: Vehicle?, onClick: () -> Unit) {
                     .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = .25f), MaterialTheme.colorScheme.surfaceContainerHigh))),
                 contentAlignment = Alignment.Center,
             ) {
-                if (v?.imageUrl != null) AsyncImage(v.imageUrl, v.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Icon(Icons.Filled.DirectionsCar, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                var imageFailed by remember(v?.imageUrl) { mutableStateOf(false) }
+                if (v?.imageUrl != null && !imageFailed) {
+                    AsyncImage(v.imageUrl, v.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                        onError = { imageFailed = true })
+                } else Icon(Icons.Filled.DirectionsCar, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
@@ -153,7 +156,7 @@ private fun EconomyCard(s: AppState, onClick: () -> Unit) {
     val t = s.snapshot.trip; val v = s.vehicle
     AppCard(onClick = onClick) {
         Label("Fuel economy")
-        if (t == null || v == null) { Text("Add a mileage figure and a route to see a prediction."); return@AppCard }
+        if (t == null || v == null) { Text("A mileage estimate or route is not available yet. You can add your own average, or use a matching public reference when available."); return@AppCard }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(fmtEff(t.predictedEff), style = MaterialTheme.typography.displayMedium)
             Spacer(Modifier.width(8.dp)); Text(v.fuel.unit, Modifier.padding(bottom = 8.dp))
@@ -161,6 +164,7 @@ private fun EconomyCard(s: AppState, onClick: () -> Unit) {
         Text("Predicted for this trip", color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         InfoRow("Your baseline", "${fmtEff(t.baselineEff)} ${v.fuel.unit}")
+        InfoRow("Baseline source", t.baselineKind)
         InfoRow("Manufacturer claimed", v.claimedEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "Not provided")
         InfoRow("Fuel", v.fuel.label)
     }

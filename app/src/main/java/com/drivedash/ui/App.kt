@@ -39,7 +39,7 @@ fun DriveDashRoot(deepLink: String?, onDeepLinkConsumed: () -> Unit) {
         composable("dashboard") { DashboardScreen(st, refreshing, { vm.refresh(true) }) { nav.navigate(it) } }
         composable("vehicle") { VehicleScreen(st, back) { nav.navigate("setup") } }
         composable("places") { PlacesScreen(st, vm, back) }
-        composable("prices") { PricesScreen(st, back) { vm.savePrices(it) } }
+        composable("prices") { PricesScreen(st, back, { vm.savePrices(it) }) { vm.refresh(true) } }
         composable("efficiency") { EfficiencyScreen(st, back) }
         composable("cost") { CostScreen(st, back) { nav.navigate("prices") } }
         composable("weather") { WeatherScreen(st, back) }

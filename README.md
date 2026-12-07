@@ -1,20 +1,19 @@
 # DriveDash
 
-Native Android (Kotlin, Jetpack Compose, Material 3, Jetpack Glance) commute dashboard + 4×2 home-screen widget:
+Native Android (Kotlin, Jetpack Compose, Material 3, Jetpack Glance) commute dashboard + 2×2 tile home-screen widget:
 traffic-aware (TomTom) travel time to the *relevant* destination (Home/Work), predicted mileage, estimated trip cost (₹) and weather.
 
-> **Status:** written without access to an Android SDK or network, so it has **not been compiled or run**.
-> Expect to fix a few compile errors / bump library versions on first sync. Unit tests for the Home/Work logic,
-> prediction and cost maths are in `app/src/test`.
+> **Status:** `:app:compileDebugKotlin` succeeds. The app has not been run on a device or emulator; unit tests were not run for these changes.
 
 ## Setup
-1. Install Android Studio (latest stable). Open this folder → let it sync (it will generate the Gradle wrapper).
+1. Install Android Studio (latest stable). Open this folder and let Gradle sync.
 2. Create a free TomTom developer account (no credit card), copy your API key from the dashboard and make sure Routing and Search are enabled.
    Free quota: 2,500 non-tile requests/day (shared by routing and search). Over the cap, requests return 429 and the app shows cached data.
-3. Copy `local.properties.example` to `local.properties` and set `TOMTOM_API_KEY=...`
-4. (Optional) restrict/rotate the key in the TomTom dashboard if offered.
-5. Run on a device/emulator (API 26+). First launch → vehicle wizard → grant location → Locations: set Home & Work.
-6. Long-press home screen → Widgets → DriveDash (or Dashboard → Widget → Add widget).
+3. Copy `local.properties.example` to `local.properties` and set `TOMTOM_API_KEY=...`.
+4. API Mitra city prices work without a key under its current free endpoint limits; `APIMITRA_API_KEY` is optional if your provider account requires it. A PPAC-sourced fallback covers four metros.
+5. (Optional) restrict/rotate API keys in their provider dashboards if offered.
+6. Run on a device/emulator (API 26+). First launch → vehicle wizard → grant location → Locations: set Home & Work.
+7. Long-press home screen → Widgets → DriveDash (or Dashboard → Widget → Add widget).
 
 Release: `./gradlew assembleRelease` with your own signing config. Tests: `./gradlew test`.
 
@@ -25,9 +24,9 @@ Turn-by-turn navigation opens the Google Maps *app* via an intent; no Google API
 ## How it works
 - `domain/` – `HomeWorkResolver` (1 km zones, +150 m exit buffer, 500 m flip margin, GPS accuracy gate, persisted last destination),
   `FuelEconomyPredictor` (speed curve + stop-and-go + cold-start, hybrid/EV damping), `FuelCostCalculator`.
-- `data/` – DataStore state (`Prefs`), Retrofit APIs (TomTom routing/search, Open-Meteo, Wikipedia), `RefreshEngine` (single refresh pipeline), `LocationProvider`.
+- `data/` – DataStore state (`Prefs`), Retrofit APIs (TomTom routing/search, Open-Meteo, Wikipedia, FuelEconomy.gov, fuel prices), `RefreshEngine` (single refresh pipeline), `LocationProvider`.
 - `work/` – WorkManager periodic (15 min, network constraint) + one-time refresh.
-- `widget/` – Glance widget; four tiles with distinct deep links. Maps and weather taps go through `LaunchActivity`, which decides at *tap time*
+- `widget/` – Glance widget; four tiles in a 2×2 layout, each with a distinct destination, plus a manual refresh button. Maps and weather taps go through `LaunchActivity`, which decides at *tap time*
   (latest Home/Work destination; installed weather app via `CATEGORY_APP_WEATHER` then known packages, else in-app weather page).
 - `ui/` – Compose screens (wizard, dashboard, places + map picker, vehicle, prices, efficiency, cost, weather, widget, sources, about).
 
@@ -38,11 +37,9 @@ Route reuse for 8 min if you moved < 300 m, debounced autocomplete, no calls whe
 ## Honest limitations / decisions
 - **10-minute refresh is not achievable reliably.** WorkManager minimum is 15 min; Doze can delay it. Opening the app refreshes immediately.
   Background location is optional; without it, background runs use the last known fix.
-- **Vehicle database:** `assets/vehicles.json` is a *starter list* of brands/models/approx. years only, with **no mileage figures**; I did not
-  want to invent specs. Users enter their own average (and optionally the claimed figure). Claimed values are discounted ×0.85 and always labelled.
-  To add sourced real-world data, extend `Vehicle.realWorldEfficiency` entries with a `source`.
-- **Vehicle photo:** best-effort Wikipedia thumbnail; may be missing/imprecise.
-- **Fuel prices:** manual (with last-updated date); no reliable free live API for India. Hybrids use petrol/diesel price; EV uses ₹/kWh and km/kWh. CNG uses ₹/kg and km/kg.
+- **Vehicle database:** `assets/vehicles.json` contains brands/models/approx. years only, not mileage figures. Setup does not require mileage: it tries [FuelEconomy.gov's voluntary My MPG owner reports](https://www.fueleconomy.gov/feg/ws/index.shtml) for a matching make/model/year/fuel, then accepts optional personal and claimed values using haptic 0.5-unit sliders. The data is US-only and sparse for India-market models. No match leaves the baseline unset; claimed values, when supplied, are discounted ×0.85 and labelled.
+- **Vehicle photo:** best-effort Wikipedia summary and image-search thumbnail via Coil's network image loader; a car icon appears if no image loads.
+- **Fuel prices:** live petrol/diesel where available. [API Mitra](https://docs.apimitra.in/fuel/overview/) provides city coverage; its current fuel endpoint works without a key. A [PPAC-sourced fallback](https://india-petroleum-api.vercel.app/docs) covers Delhi, Mumbai, Chennai and Kolkata. Users can optionally override prices; other fuels may require local tariffs. Hybrids use petrol/diesel price; EV uses ₹/kWh and km/kWh. CNG uses ₹/kg and km/kg.
 - **Weather:** Open-Meteo free tier is non-commercial; switch provider for a commercial release.
 - **Room** is not used: all persisted data is one small JSON document in DataStore, which keeps updates atomic between app and worker.
 - Prediction curve values are assumptions to calibrate against real trips; output is labelled "predicted".
