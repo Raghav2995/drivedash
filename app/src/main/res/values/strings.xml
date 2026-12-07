@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">DriveDash</string>
+    <string name="widget_desc">Commute time, predicted mileage, trip cost and weather at a glance.</string>
+</resources>

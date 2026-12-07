@@ -1,0 +1,5 @@
+-dontwarn org.slf4j.**
+-keepattributes *Annotation*, InnerClasses
+-keep,includedescriptorclasses class com.drivedash.**$$serializer { *; }
+-keepclassmembers class com.drivedash.** { *** Companion; }
+-keepclasseswithmembers class com.drivedash.** { kotlinx.serialization.KSerializer serializer(...); }

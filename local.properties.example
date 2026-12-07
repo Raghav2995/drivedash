@@ -1,0 +1,4 @@
+# Copy to local.properties (never commit it). Android Studio adds sdk.dir automatically.
+TOMTOM_API_KEY=YOUR_TOMTOM_KEY
+# Optional: route through your own backend proxy (recommended for a public release; then leave the key empty).
+# TOMTOM_BASE_URL=https://api.example.com/tomtom/

@@ -1,0 +1,130 @@
+package com.drivedash.data
+
+import android.content.Context
+import androidx.glance.appwidget.updateAll
+import com.drivedash.BuildConfig
+import com.drivedash.domain.*
+import com.drivedash.widget.DriveDashWidget
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.SerializationException
+import retrofit2.HttpException
+import java.io.IOException
+
+/**
+ * One refresh = location -> weather -> Home/Work decision -> traffic route -> prediction -> cost -> widget.
+ * API-cost controls: the route call is skipped when the last route is < 8 min old, same destination and the
+ * user moved < 300 m (unless forced); the weather call is skipped when < 9 min old. Failures keep cached data.
+ */
+class RefreshEngine(private val ctx: Context) {
+    private val prefs = Prefs(ctx)
+    private val api = Api.get(ctx)
+
+    suspend fun refresh(force: Boolean = false) {
+        val state = prefs.state.first()
+        val old = state.snapshot
+        val now = System.currentTimeMillis()
+        val notices = mutableListOf<String>()
+        val fix = LocationProvider.current(ctx)
+        var snap = old
+        var dest: Dest? = state.lastDest
+
+        if (fix == null) {
+            notices += when {
+                !LocationProvider.hasPermission(ctx) -> "Location permission needed"
+                !LocationProvider.gpsOn(ctx) -> "GPS is off"
+                else -> "Location unavailable – showing last data"
+            }
+        } else {
+            snap = snap.copy(lat = fix.lat, lng = fix.lng)
+            val moved = if (old.lat != null && old.lng != null)
+                Geo.distanceM(old.lat, old.lng, fix.lat, fix.lng) else Double.MAX_VALUE
+            if (old.locName == null || moved > 500)
+                snap = snap.copy(locName = LocationProvider.reverseName(ctx, fix.lat, fix.lng) ?: old.locName)
+
+            val w = old.weather
+            if (force || w == null || now - w.fetchedAt > 9 * 60_000L || moved > 3000) {
+                val nw = fetchWeather(fix, now)
+                if (nw != null) snap = snap.copy(weather = nw) else notices += "Weather unavailable"
+            }
+
+            dest = HomeWorkResolver.resolve(fix.lat, fix.lng, fix.accuracy, state.home, state.work, state.lastDest)
+            val target = when (dest) { Dest.HOME -> state.home; Dest.WORK -> state.work; null -> null }
+            if (dest == null || target == null) {
+                snap = snap.copy(dest = null, route = null)
+                notices += "Set both Home and Work to see your commute"
+            } else {
+                val r0 = old.route?.takeIf { it.dest == dest }
+                val reuse = !force && r0 != null && now - r0.fetchedAt < 8 * 60_000L &&
+                    Geo.distanceM(r0.fromLat, r0.fromLng, fix.lat, fix.lng) < 300
+                val route = if (reuse) r0 else fetchRoute(fix, target, dest, now, notices) ?: r0
+                if (route != null && now - route.fetchedAt > 20 * 60_000L)
+                    notices += "Traffic data is ${(now - route.fetchedAt) / 60_000} min old"
+                snap = snap.copy(dest = dest, route = route)
+            }
+        }
+
+        snap = snap.copy(
+            updatedAt = if (fix != null) now else old.updatedAt,
+            trip = TripCalculator.compute(state, snap.route),
+            notice = notices.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+        )
+        prefs.update { it.copy(snapshot = snap, lastDest = dest ?: it.lastDest) }
+        DriveDashWidget().updateAll(ctx)
+    }
+
+    /** Re-derive mileage & cost from cached route after vehicle / price edits (no network). */
+    suspend fun recompute() {
+        prefs.update { s -> s.copy(snapshot = s.snapshot.copy(trip = TripCalculator.compute(s, s.snapshot.route))) }
+        DriveDashWidget().updateAll(ctx)
+    }
+
+    private suspend fun fetchWeather(fix: Fix, now: Long): WeatherInfo? = try {
+        val r = api.weather.get(fix.lat, fix.lng)
+        r.current?.let { c ->
+            val (label, emoji) = WeatherCodes.describe(c.code, c.isDay == 1)
+            WeatherInfo(c.temp, label, emoji, c.humidity, c.wind, r.hourly?.pop?.firstOrNull(), now)
+        }
+    } catch (e: IOException) { null } catch (e: HttpException) { null } catch (e: SerializationException) { null }
+
+    private suspend fun fetchRoute(fix: Fix, target: SavedPlace, dest: Dest, now: Long, notices: MutableList<String>): RouteInfo? {
+        if (BuildConfig.TOMTOM_API_KEY.isBlank() && BuildConfig.TOMTOM_BASE_URL.contains("api.tomtom.com")) {
+            notices += "TomTom API key not configured"; return null
+        }
+        return try {
+            val locs = "${fix.lat},${fix.lng}:${target.lat},${target.lng}"
+            val sm = api.tomtom.route(locs).routes.firstOrNull()?.summary
+            if (sm == null || sm.lengthInMeters <= 0) { notices += "No route found"; return null }
+            val dur = sm.travelTimeInSeconds.toDouble()
+            val stat = (sm.noTrafficTravelTimeInSeconds ?: (sm.travelTimeInSeconds - (sm.trafficDelayInSeconds ?: 0)))
+                .toDouble().coerceAtLeast(60.0)
+            RouteInfo(sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0, trafficOf(dur / stat), now, fix.lat, fix.lng, dest)
+        } catch (e: HttpException) {
+            notices += when (e.code()) {
+                429 -> "Daily TomTom limit reached – showing cached"
+                401, 403 -> "TomTom key rejected – check key & enabled APIs"
+                else -> "Routing error ${e.code()} – showing cached"
+            }; null
+        } catch (e: IOException) { notices += "Offline – showing cached"; null
+        } catch (e: SerializationException) { notices += "Unexpected routing response"; null }
+    }
+
+    private fun secs(s: String?) = s?.removeSuffix("s")?.toDoubleOrNull() ?: 0.0
+    private fun trafficOf(ratio: Double) = when {
+        ratio < 1.15 -> Traffic.CLEAR; ratio < 1.4 -> Traffic.MODERATE; ratio < 1.8 -> Traffic.HEAVY; else -> Traffic.SEVERE
+    }
+}
+
+object WeatherCodes {
+    fun describe(code: Int, day: Boolean): Pair<String, String> = when (code) {
+        0 -> if (day) "Clear" to "☀️" else "Clear" to "🌙"
+        1, 2 -> "Partly cloudy" to (if (day) "🌤️" else "☁️")
+        3 -> "Overcast" to "☁️"
+        45, 48 -> "Fog" to "🌫️"
+        51, 53, 55, 56, 57 -> "Drizzle" to "🌦️"
+        61, 63, 65, 66, 67 -> "Rain" to "🌧️"
+        71, 73, 75, 77, 85, 86 -> "Snow" to "❄️"
+        80, 81, 82 -> "Showers" to "🌧️"
+        95, 96, 99 -> "Thunderstorm" to "⛈️"
+        else -> "Unknown" to "🌡️"
+    }
+}

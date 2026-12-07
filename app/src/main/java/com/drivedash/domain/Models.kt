@@ -1,0 +1,93 @@
+package com.drivedash.domain
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class FuelType(val label: String, val unit: String, val priceUnit: String, val consumptionUnit: String) {
+    PETROL("Petrol", "km/l", "₹/L", "L"),
+    DIESEL("Diesel", "km/l", "₹/L", "L"),
+    CNG("CNG", "km/kg", "₹/kg", "kg"),
+    LPG("LPG", "km/l", "₹/L", "L"),
+    HYBRID_PETROL("Hybrid Petrol", "km/l", "₹/L", "L"),
+    HYBRID_DIESEL("Hybrid Diesel", "km/l", "₹/L", "L"),
+    ELECTRIC("Electric", "km/kWh", "₹/kWh", "kWh");
+
+    val isHybrid get() = this == HYBRID_PETROL || this == HYBRID_DIESEL
+    fun priceKey(): FuelType = when (this) {
+        HYBRID_PETROL -> PETROL
+        HYBRID_DIESEL -> DIESEL
+        else -> this
+    }
+}
+
+@Serializable enum class Dest(val label: String) { HOME("Home"), WORK("Work") }
+@Serializable enum class Traffic(val label: String) { CLEAR("Light"), MODERATE("Moderate"), HEAVY("Heavy"), SEVERE("Severe") }
+
+@Serializable
+data class SavedPlace(val name: String, val address: String, val lat: Double, val lng: Double)
+
+@Serializable
+data class Vehicle(
+    val brand: String,
+    val model: String,
+    val year: Int,
+    val fuel: FuelType,
+    val nickname: String? = null,
+    val engine: String? = null,
+    val transmission: String? = null,
+    val claimedEfficiency: Double? = null,    // manufacturer / ARAI claim (never shown as real-world)
+    val realWorldEfficiency: Double? = null,  // reference real-world figure, if a sourced one exists
+    val userEfficiency: Double? = null,       // user's own average; highest priority baseline
+    val source: String? = null,
+    val imageUrl: String? = null,
+    val imageSource: String? = null,
+) {
+    val title get() = nickname?.takeIf { it.isNotBlank() } ?: "$brand $model"
+}
+
+@Serializable
+data class WeatherInfo(
+    val tempC: Double, val label: String, val emoji: String,
+    val humidity: Int, val windKmh: Double, val rainPct: Int?, val fetchedAt: Long,
+)
+
+@Serializable
+data class RouteInfo(
+    val distanceKm: Double, val durationMin: Double, val staticMin: Double,
+    val traffic: Traffic, val fetchedAt: Long,
+    val fromLat: Double, val fromLng: Double, val dest: Dest,
+)
+
+@Serializable
+data class TripEstimate(
+    val predictedEff: Double, val baselineEff: Double, val baselineKind: String,
+    val avgSpeedKmh: Double, val consumption: Double,
+    val cost: Double?, val priceUsed: Double?, val priceUpdated: Long?,
+)
+
+@Serializable
+data class Snapshot(
+    val updatedAt: Long = 0,
+    val lat: Double? = null, val lng: Double? = null, val locName: String? = null,
+    val dest: Dest? = null,
+    val route: RouteInfo? = null,
+    val trip: TripEstimate? = null,
+    val weather: WeatherInfo? = null,
+    val notice: String? = null,
+)
+
+@Serializable data class Price(val value: Double, val updated: Long)
+@Serializable data class UiSettings(val showEta: Boolean = true)
+
+@Serializable
+data class AppState(
+    val home: SavedPlace? = null,
+    val work: SavedPlace? = null,
+    val vehicle: Vehicle? = null,
+    val prices: Map<String, Price> = emptyMap(),
+    val snapshot: Snapshot = Snapshot(),
+    val lastDest: Dest? = null,
+    val settings: UiSettings = UiSettings(),
+)
+
+data class Fix(val lat: Double, val lng: Double, val accuracy: Float)

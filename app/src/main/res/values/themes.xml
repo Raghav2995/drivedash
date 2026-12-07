@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.DriveDash" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.DriveDash.Transparent" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>
