@@ -3,24 +3,45 @@ package com.drivedash.ui
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.drivedash.domain.AppState
+import com.drivedash.domain.ThemeMode
+import com.drivedash.domain.ThemePalette
 
 @Composable
 fun DriveDashRoot(deepLink: String?, onDeepLinkConsumed: () -> Unit) {
     val vm: DriveViewModel = viewModel()
-    val s by vm.state.collectAsStateWithLifecycle()
+    val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
-    val st = s ?: run { CenterLoading(); return }
 
+    DriveDashTheme(
+        themeMode = state?.settings?.themeMode ?: ThemeMode.SYSTEM,
+        palette = state?.settings?.palette ?: ThemePalette.OCEAN,
+    ) {
+        val st = state
+        if (st == null) CenterLoading()
+        else DriveDashNavigation(st, vm, refreshing, deepLink, onDeepLinkConsumed)
+    }
+}
+
+@Composable
+private fun DriveDashNavigation(
+    st: AppState,
+    vm: DriveViewModel,
+    refreshing: Boolean,
+    deepLink: String?,
+    onDeepLinkConsumed: () -> Unit,
+) {
     val nav = rememberNavController()
     val start = remember { if (st.vehicle == null) "setup" else "dashboard" }
     val hasVehicle = st.vehicle != null
 
-    // Opportunistic refresh whenever the app is opened (uses the API-saving cache rules).
     LaunchedEffect(hasVehicle) { if (hasVehicle) vm.refresh(false) }
+    LaunchedEffect(st.vehicle?.brand, st.vehicle?.model, st.vehicle?.year, st.vehicle?.fuel) {
+        vm.ensureVehicleReferences()
+    }
     LaunchedEffect(deepLink, hasVehicle) {
         if (deepLink != null && hasVehicle) {
             if (deepLink in listOf("efficiency", "cost", "weather")) nav.navigate(deepLink)
@@ -44,6 +65,9 @@ fun DriveDashRoot(deepLink: String?, onDeepLinkConsumed: () -> Unit) {
         composable("cost") { CostScreen(st, back) { nav.navigate("prices") } }
         composable("weather") { WeatherScreen(st, back) }
         composable("widget") { WidgetScreen(st, back) { vm.setShowEta(it) } }
+        composable("appearance") {
+            AppearanceScreen(st, back, { vm.setThemeMode(it) }, { vm.setPalette(it) })
+        }
         composable("sources") { SourcesScreen(back) }
         composable("about") { AboutScreen(back) }
     }

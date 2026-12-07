@@ -23,6 +23,8 @@ enum class FuelType(val label: String, val unit: String, val priceUnit: String, 
 
 @Serializable enum class Dest(val label: String) { HOME("Home"), WORK("Work") }
 @Serializable enum class Traffic(val label: String) { CLEAR("Light"), MODERATE("Moderate"), HEAVY("Heavy"), SEVERE("Severe") }
+@Serializable enum class ThemeMode { SYSTEM, LIGHT, DARK }
+@Serializable enum class ThemePalette { OCEAN, EMBER }
 
 @Serializable
 data class SavedPlace(val name: String, val address: String, val lat: Double, val lng: Double)
@@ -78,7 +80,12 @@ data class Snapshot(
 )
 
 @Serializable data class Price(val value: Double, val updated: Long, val source: String = "Manual")
-@Serializable data class UiSettings(val showEta: Boolean = true)
+@Serializable
+data class UiSettings(
+    val showEta: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: ThemePalette = ThemePalette.OCEAN,
+)
 
 @Serializable
 data class AppState(
@@ -92,6 +99,7 @@ data class AppState(
     val livePrices: Map<String, Price> = emptyMap(),
     val livePriceCity: String? = null,
     val livePriceFetchedAt: Long = 0,
+    val widgetRefreshing: Boolean = false,
 )
 
 fun fuelCityKey(value: String?): String {

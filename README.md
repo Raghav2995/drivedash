@@ -26,9 +26,10 @@ Turn-by-turn navigation opens the Google Maps *app* via an intent; no Google API
   `FuelEconomyPredictor` (speed curve + stop-and-go + cold-start, hybrid/EV damping), `FuelCostCalculator`.
 - `data/` – DataStore state (`Prefs`), Retrofit APIs (TomTom routing/search, Open-Meteo, Wikipedia, FuelEconomy.gov, fuel prices), `RefreshEngine` (single refresh pipeline), `LocationProvider`.
 - `work/` – WorkManager periodic (15 min, network constraint) + one-time refresh.
-- `widget/` – Glance widget; four tiles in a 2×2 layout, each with a distinct destination, plus a manual refresh button. Maps and weather taps go through `LaunchActivity`, which decides at *tap time*
+- `widget/` – Glance widget; four high-contrast tiles in a 2×2 layout, each with a distinct destination, plus a refresh button that shows an animated progress spinner while updating. Maps and weather taps go through `LaunchActivity`, which decides at *tap time*
   (latest Home/Work destination; installed weather app via `CATEGORY_APP_WEATHER` then known packages, else in-app weather page).
 - `ui/` – Compose screens (wizard, dashboard, places + map picker, vehicle, prices, efficiency, cost, weather, widget, sources, about).
+- Appearance follows the device schedule by default, with Light and Dark overrides and Ocean/Ember two-color palettes in Appearance settings.
 
 ### Cost control for Google APIs
 Route reuse for 8 min if you moved < 300 m, debounced autocomplete, no calls when offline/unconfigured,
@@ -37,9 +38,10 @@ Route reuse for 8 min if you moved < 300 m, debounced autocomplete, no calls whe
 ## Honest limitations / decisions
 - **10-minute refresh is not achievable reliably.** WorkManager minimum is 15 min; Doze can delay it. Opening the app refreshes immediately.
   Background location is optional; without it, background runs use the last known fix.
-- **Vehicle database:** `assets/vehicles.json` contains brands/models/approx. years only, not mileage figures. Setup does not require mileage: it tries [FuelEconomy.gov's voluntary My MPG owner reports](https://www.fueleconomy.gov/feg/ws/index.shtml) for a matching make/model/year/fuel, then accepts optional personal and claimed values using haptic 0.5-unit sliders. The data is US-only and sparse for India-market models. No match leaves the baseline unset; claimed values, when supplied, are discounted ×0.85 and labelled.
+- **Vehicle database:** `assets/vehicles.json` contains brands/models/approx. years only, not mileage figures. Setup does not require mileage: it tries [FuelEconomy.gov's voluntary My MPG owner reports](https://www.fueleconomy.gov/feg/ws/index.shtml), then a discounted official EPA rating where available. That database is US-focused and sparse for India-market models. Personal and claimed values are optional haptic sliders with 0.5-unit snap points. If neither the online lookup nor a slider has data, the baseline remains unset rather than guessed; claimed and EPA ratings are discounted ×0.85 and labelled.
 - **Vehicle photo:** best-effort Wikipedia summary and image-search thumbnail via Coil's network image loader; a car icon appears if no image loads.
 - **Fuel prices:** live petrol/diesel where available. [API Mitra](https://docs.apimitra.in/fuel/overview/) provides city coverage; its current fuel endpoint works without a key. A [PPAC-sourced fallback](https://india-petroleum-api.vercel.app/docs) covers Delhi, Mumbai, Chennai and Kolkata. Users can optionally override prices; other fuels may require local tariffs. Hybrids use petrol/diesel price; EV uses ₹/kWh and km/kWh. CNG uses ₹/kg and km/kg.
+- **Trip economy:** the widget estimates the trip value from the chosen baseline and adjusts it for route speed, traffic delay and trip length. It cannot measure actual engine consumption without vehicle telemetry such as OBD data.
 - **Weather:** Open-Meteo free tier is non-commercial; switch provider for a commercial release.
 - **Room** is not used: all persisted data is one small JSON document in DataStore, which keeps updates atomic between app and worker.
 - Prediction curve values are assumptions to calibrate against real trips; output is labelled "predicted".

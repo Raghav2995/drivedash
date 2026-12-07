@@ -194,6 +194,7 @@ private fun MenuCard(go: (String) -> Unit) {
     val items = listOf(
         Triple("Vehicle settings", "vehicle", Icons.Filled.DirectionsCar), Triple("Fuel prices", "prices", Icons.Filled.LocalGasStation),
         Triple("Locations", "places", Icons.Filled.Place), Triple("Widget", "widget", Icons.Filled.Widgets),
+        Triple("Appearance", "appearance", Icons.Filled.Palette),
         Triple("Data sources", "sources", Icons.Filled.Storage), Triple("About", "about", Icons.Filled.Info),
     )
     AppCard {

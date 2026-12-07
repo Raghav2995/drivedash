@@ -29,7 +29,11 @@ object FuelEconomyPredictor {
     /** Returns (value, human-readable provenance). Claimed figures are discounted and labelled as such. */
     fun baseline(v: Vehicle): Pair<Double, String>? = when {
         (v.userEfficiency ?: 0.0) > 0 -> v.userEfficiency!! to "Your own average"
-        (v.realWorldEfficiency ?: 0.0) > 0 -> v.realWorldEfficiency!! to ("Reference real-world figure" + (v.source?.let { " ($it)" } ?: ""))
+        (v.realWorldEfficiency ?: 0.0) > 0 -> {
+            val label = if (v.source?.contains("EPA combined rating") == true) "EPA-rated reference estimate"
+                else "Reference real-world figure"
+            v.realWorldEfficiency!! to (label + (v.source?.let { " ($it)" } ?: ""))
+        }
         (v.claimedEfficiency ?: 0.0) > 0 -> v.claimedEfficiency!! * CLAIMED_TO_REAL to "Claimed figure × $CLAIMED_TO_REAL (approximation)"
         else -> null
     }

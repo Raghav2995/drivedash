@@ -10,11 +10,16 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -93,6 +98,7 @@ fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle efficiency
             Text("${fmtEff(t.predictedEff)} ${v.fuel.unit}", style = MaterialTheme.typography.displayMedium)
             InfoRow("Baseline used", "${fmtEff(t.baselineEff)} ${v.fuel.unit}")
             InfoRow("Baseline source", t.baselineKind)
+            InfoRow("Route adjustment", "${(100.0 * t.predictedEff / t.baselineEff).toInt()}% of baseline")
             InfoRow("Manufacturer claimed", v.claimedEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "Not provided")
             InfoRow("Average trip speed", "${t.avgSpeedKmh.toInt()} km/h")
             s.snapshot.route?.let { InfoRow("Traffic delay", "${(it.durationMin - it.staticMin).coerceAtLeast(0.0).toInt()} min (${it.traffic.label})") }
@@ -100,7 +106,7 @@ fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle efficiency
     }
     AppCard {
         Label("How this is estimated")
-        Note("This is a prediction, not a measurement. Your baseline mileage is scaled by the trip's average speed, a stop-and-go penalty from the traffic delay, and a cold-start penalty on short petrol/diesel trips; hybrids and EVs are damped for regenerative braking. Traffic data alone cannot determine real consumption — gradients, load, AC, driving style and tyre pressure all matter.")
+            Note("This is a route-adjusted estimate, not a live measurement from the engine. DriveDash starts with your optional average or a matching online reference, then adjusts it for this route's speed, traffic delay and trip length. Actual fuel use also depends on load, AC, driving style, hills and tyre pressure.")
     }
 }
 
@@ -180,13 +186,53 @@ fun WidgetScreen(s: AppState, onBack: () -> Unit, setEta: (Boolean) -> Unit) = P
 }
 
 @Composable
+fun AppearanceScreen(
+    s: AppState,
+    onBack: () -> Unit,
+    setMode: (ThemeMode) -> Unit,
+    setPalette: (ThemePalette) -> Unit,
+) = Page("Appearance", onBack) {
+    AppCard {
+        Label("Light and dark mode")
+        Note("Automatic follows your device appearance and switches when your system changes between light and dark.")
+        listOf(ThemeMode.SYSTEM to "Automatic", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark").forEach { (mode, label) ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(label, modifier = Modifier.weight(1f))
+                RadioButton(selected = s.settings.themeMode == mode, onClick = { setMode(mode) })
+            }
+        }
+    }
+    AppCard {
+        Label("Color palette")
+        Note("Each preset pairs two accent colors and is adjusted for both light and dark mode.")
+        listOf(
+            ThemePalette.OCEAN to ("Ocean" to (Color(0xFF007BA2) to Color(0xFF16A77C))),
+            ThemePalette.EMBER to ("Ember" to (Color(0xFFC66A16) to Color(0xFFC34D65))),
+        ).forEach { (palette, namedColors) ->
+            val (label, colors) = namedColors
+            FilterChip(
+                selected = s.settings.palette == palette,
+                onClick = { setPalette(palette) },
+                label = { Text(label) },
+                leadingIcon = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(colors.first))
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(colors.second))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
 fun SourcesScreen(onBack: () -> Unit) = Page("Data sources", onBack) {
     val rows = listOf(
         "Traffic, routes" to "TomTom Routing API (live traffic; also returns the no-traffic time used for the delay ratio).",
         "Place search" to "TomTom Search API. Navigation itself opens in the Google Maps app (no key needed).",
         "Weather" to "Open-Meteo.com (free tier is for non-commercial use; a commercial plan or another provider is required for a commercial release).",
         "Vehicle list" to "Bundled starter list of brands, models and approximate years. It has no mileage figures; the optional public lookup can add a reference when the vehicle matches.",
-        "Mileage" to "Optional FuelEconomy.gov My MPG owner reports (US data, exact make/model/year and fuel match only) → your own average → claimed × 0.85. Every source is labelled; no match leaves mileage unset.",
+        "Mileage" to "Optional FuelEconomy.gov My MPG owner reports, then a discounted EPA combined rating when available (US vehicle data), your own average, or claimed × 0.85. Sources are labelled; unsupported vehicles with no manual figure remain unset.",
         "Vehicle photo" to "Wikipedia summary and image search thumbnails, fetched through Coil's network image loader. Results are best effort and carry their own licences; a car icon is shown if unavailable.",
         "Fuel prices" to "Live city petrol/diesel: API Mitra with an optional API key; PPAC-sourced fallback for Delhi, Mumbai, Chennai and Kolkata. Manual fuel prices are optional overrides. Other fuels may need a local tariff.",
     )

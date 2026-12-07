@@ -18,6 +18,7 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<AppState?> = prefs.state.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
+    private var attemptedVehicleLookup: String? = null
 
     private fun engine() = RefreshEngine(getApplication())
 
@@ -32,23 +33,36 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     fun saveVehicle(v: Vehicle, done: () -> Unit) = viewModelScope.launch {
         prefs.update { it.copy(vehicle = v) }
         engine().recompute()
+        launchVehicleLookup(v, force = true)
         done()
         refresh(true)
-        // Photo and mileage lookups run after saving, so neither blocks setup or is required.
-        val image = if (v.imageUrl == null) fetchImage(v) else null
-        val reference = if (v.realWorldEfficiency == null) fetchReferenceMileage(v) else null
-        if (image != null || reference != null) {
-            prefs.update { s ->
-                val current = s.vehicle ?: return@update s
-                if (!sameVehicle(current, v)) return@update s
-                s.copy(vehicle = current.copy(
-                    imageUrl = current.imageUrl ?: image,
-                    imageSource = current.imageSource ?: image?.let { "Wikipedia" },
-                    realWorldEfficiency = current.realWorldEfficiency ?: reference?.first,
-                    source = current.source ?: reference?.second,
-                ))
+    }
+
+    fun ensureVehicleReferences() {
+        state.value?.vehicle?.let { launchVehicleLookup(it) }
+    }
+
+    private fun launchVehicleLookup(v: Vehicle, force: Boolean = false) {
+        val key = "${v.brand}|${v.model}|${v.year}|${v.fuel}"
+        if (!force && attemptedVehicleLookup == key) return
+        attemptedVehicleLookup = key
+        if (v.imageUrl != null && v.realWorldEfficiency != null) return
+        viewModelScope.launch {
+            val image = if (v.imageUrl == null) fetchImage(v) else null
+            val reference = if (v.realWorldEfficiency == null) fetchReferenceMileage(v) else null
+            if (image != null || reference != null) {
+                prefs.update { s ->
+                    val current = s.vehicle ?: return@update s
+                    if (!sameVehicle(current, v)) return@update s
+                    s.copy(vehicle = current.copy(
+                        imageUrl = current.imageUrl ?: image,
+                        imageSource = current.imageSource ?: image?.let { "Wikipedia" },
+                        realWorldEfficiency = current.realWorldEfficiency ?: reference?.first,
+                        source = current.source ?: reference?.second,
+                    ))
+                }
+                engine().recompute()
             }
-            engine().recompute()
         }
     }
 
@@ -67,7 +81,7 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** FuelEconomy.gov My MPG data consists of voluntary US owner reports, so only a close exact match is used. */
     private suspend fun fetchReferenceMileage(v: Vehicle): Pair<Double, String>? {
-        if (v.fuel !in setOf(FuelType.PETROL, FuelType.DIESEL, FuelType.HYBRID_PETROL, FuelType.HYBRID_DIESEL)) return null
+        if (v.fuel !in setOf(FuelType.PETROL, FuelType.DIESEL, FuelType.HYBRID_PETROL, FuelType.HYBRID_DIESEL, FuelType.ELECTRIC)) return null
         val makeNames = listOf(v.brand, v.brand.removePrefix("Maruti "), v.brand.replace("Maruti Suzuki", "Suzuki"))
             .map { it.trim() }.distinct()
         for (make in makeNames) {
@@ -76,12 +90,25 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
                 val id = option.string("value") ?: continue
                 val vehicle = runCatching { api.epaMpg.vehicle(id) }.getOrNull() ?: continue
                 if (!vehicle.matchesFuel(v.fuel)) continue
-                val summary = runCatching { api.epaMpg.sharedSummary(id) }.getOrNull() ?: continue
-                val avgMpg = summary.findNumber("avgMpg") ?: continue
-                val reports = summary.findNumber("recordCount")?.toInt() ?: 0
-                if (avgMpg <= 0 || reports < 2) continue
-                val kmPerUnit = avgMpg * (1.609344 / 3.785411784)
-                return kmPerUnit to "FuelEconomy.gov My MPG · $reports US owner reports"
+                val summary = runCatching { api.epaMpg.sharedSummary(id) }.getOrNull()
+                val avgMpg = summary?.findNumber("avgMpg")
+                val reports = summary?.findNumber("recordCount")?.toInt() ?: 0
+                if (avgMpg != null && avgMpg > 0 && reports >= 2) {
+                    val kmPerUnit = when (v.fuel) {
+                        FuelType.ELECTRIC -> avgMpg * (1.609344 / 33.7) // MPG-equivalent to km/kWh
+                        else -> avgMpg * (1.609344 / 3.785411784)
+                    }
+                    return kmPerUnit to "FuelEconomy.gov My MPG · $reports US owner reports"
+                }
+
+                // If no shared owner reports exist, fall back to the online EPA combined rating.
+                // Discount the lab value to avoid presenting it as a measured real-world figure.
+                val rated = when (v.fuel) {
+                    FuelType.ELECTRIC -> vehicle.findNumber("combE")?.let { if (it > 0) 160.9344 / it else null }
+                    else -> vehicle.findNumber("comb08")?.let { if (it > 0) it * (1.609344 / 3.785411784) else null }
+                } ?: continue
+                return rated * FuelEconomyPredictor.CLAIMED_TO_REAL to
+                    "FuelEconomy.gov EPA combined rating × ${FuelEconomyPredictor.CLAIMED_TO_REAL} estimate"
             }
         }
         return null
@@ -136,6 +163,14 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     fun setShowEta(v: Boolean) = viewModelScope.launch {
         prefs.update { it.copy(settings = it.settings.copy(showEta = v)) }
         engine().recompute()
+    }
+
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
+        prefs.update { it.copy(settings = it.settings.copy(themeMode = mode)) }
+    }
+
+    fun setPalette(palette: ThemePalette) = viewModelScope.launch {
+        prefs.update { it.copy(settings = it.settings.copy(palette = palette)) }
     }
 
     fun setPlace(isHome: Boolean, p: SavedPlace?) = viewModelScope.launch {

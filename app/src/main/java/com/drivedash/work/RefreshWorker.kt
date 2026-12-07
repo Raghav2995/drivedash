@@ -2,17 +2,30 @@ package com.drivedash.work
 
 import android.content.Context
 import androidx.work.*
+import androidx.glance.appwidget.updateAll
 import com.drivedash.data.RefreshEngine
+import com.drivedash.data.Prefs
+import com.drivedash.widget.DriveDashWidget
 import java.util.concurrent.TimeUnit
 
 class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
-    override suspend fun doWork(): Result = try {
-        RefreshEngine(applicationContext).refresh(force = inputData.getBoolean(Scheduler.INPUT_FORCE, false))
-        Result.success()
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        if (runAttemptCount < 3) Result.retry() else Result.success()
+    override suspend fun doWork(): Result {
+        val result = try {
+            RefreshEngine(applicationContext).refresh(force = inputData.getBoolean(Scheduler.INPUT_FORCE, false))
+            Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            clearRefreshIndicator()
+            throw e
+        } catch (e: Exception) {
+            if (runAttemptCount < 3) Result.retry() else Result.success()
+        }
+        clearRefreshIndicator()
+        return result
+    }
+
+    private suspend fun clearRefreshIndicator() {
+        Prefs(applicationContext).update { it.copy(widgetRefreshing = false) }
+        DriveDashWidget().updateAll(applicationContext)
     }
 }
 

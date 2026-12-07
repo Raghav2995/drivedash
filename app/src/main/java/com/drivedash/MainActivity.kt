@@ -7,7 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
 import com.drivedash.ui.DriveDashRoot
-import com.drivedash.ui.DriveDashTheme
 
 class MainActivity : ComponentActivity() {
     private val deepLink = mutableStateOf<String?>(null)
@@ -16,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLink.value = intent?.data?.host
-        setContent { DriveDashTheme { DriveDashRoot(deepLink.value) { deepLink.value = null } } }
+        setContent { DriveDashRoot(deepLink.value) { deepLink.value = null } }
     }
 
     override fun onNewIntent(intent: Intent) {
