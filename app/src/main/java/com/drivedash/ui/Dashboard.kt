@@ -141,7 +141,7 @@ private fun DrivingCard(s: AppState) {
             Spacer(Modifier.width(12.dp))
             AssistChip({}, label = { Text("${r.traffic.label} traffic") }, modifier = Modifier.padding(bottom = 8.dp))
         }
-        Text("${fmtKm(r.distanceKm)} · ETA ${fmtTime(snap.updatedAt + (r.durationMin * 60_000).toLong())} · usually ${fmtDur(r.staticMin)}")
+        Text("TomTom traffic · ${fmtKm(r.distanceKm)} · ETA ${fmtTime(snap.updatedAt + (r.durationMin * 60_000).toLong())} · usually ${fmtDur(r.staticMin)}")
         if (t != null && unit != null) {
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
             InfoRow("Fuel needed", "${fmtAmount(t.consumption)} ${unit.consumptionUnit}")

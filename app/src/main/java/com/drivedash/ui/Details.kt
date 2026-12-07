@@ -29,7 +29,7 @@ import com.drivedash.util.*
 import com.drivedash.widget.DriveDashWidgetReceiver
 
 @Composable
-fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit) = Page("Vehicle", onBack) {
+fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit, retryPhoto: () -> Unit) = Page("Vehicle", onBack) {
     val v = s.vehicle
     AppCard {
         if (v == null) Text("No vehicle configured") else {
@@ -37,12 +37,16 @@ fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit) = Page("Veh
             InfoRow("Brand / model", "${v.brand} ${v.model}")
             InfoRow("Year", v.year.toString()); InfoRow("Fuel", v.fuel.label)
             InfoRow("Engine", v.engine ?: "—"); InfoRow("Transmission", v.transmission ?: "—")
-            InfoRow("Your average", v.userEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "—")
-            InfoRow("Claimed", v.claimedEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "—")
-            InfoRow("Public reference", v.realWorldEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "Not available")
+            InfoRow("Peak-traffic mileage", v.peakTrafficEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "—")
+            InfoRow("Best mileage", v.bestEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "—")
+            InfoRow("Factory ARAI", v.claimedEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "—")
+            if (v.fuel == FuelType.PETROL || v.fuel == FuelType.HYBRID_PETROL) InfoRow("Ethanol blend", "E${v.ethanolBlendPercent.toInt()}")
+            InfoRow("Online reference", v.realWorldEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "Not available")
             v.source?.let { InfoRow("Reference source", it) }
+            InfoRow("Photo source", v.imageSource ?: "No photo loaded")
         }
     }
+    OutlinedButton(retryPhoto, Modifier.fillMaxWidth()) { Text("Find another car photo") }
     Button(edit, Modifier.fillMaxWidth()) { Text("Edit vehicle") }
 }
 
@@ -228,12 +232,12 @@ fun AppearanceScreen(
 @Composable
 fun SourcesScreen(onBack: () -> Unit) = Page("Data sources", onBack) {
     val rows = listOf(
-        "Traffic, routes" to "TomTom Routing API (live traffic; also returns the no-traffic time used for the delay ratio).",
+        "Traffic, routes" to "TomTom Routing API traffic-aware travelTimeInSeconds is used for ETA. Routes are refreshed on manual refresh and cached for up to 3 minutes while the app is active; widget background updates are about every 15 minutes and Android may delay them. ETA can differ from Google Maps because route choice, traffic coverage and update timing differ.",
         "Place search" to "TomTom Search API. Navigation itself opens in the Google Maps app (no key needed).",
         "Weather" to "Open-Meteo.com (free tier is for non-commercial use; a commercial plan or another provider is required for a commercial release).",
         "Vehicle list" to "Bundled starter list of brands, models and approximate years. It has no mileage figures; the optional public lookup can add a reference when the vehicle matches.",
-        "Mileage" to "Optional FuelEconomy.gov My MPG owner reports, then a discounted EPA combined rating when available (US vehicle data), your own average, or claimed × 0.85. Sources are labelled; unsupported vehicles with no manual figure remain unset.",
-        "Vehicle photo" to "Wikipedia summary and image search thumbnails, fetched through Coil's network image loader. Results are best effort and carry their own licences; a car icon is shown if unavailable.",
+        "Mileage" to "Your peak-traffic and best mileage can bound a route-specific estimate, with optional ARAI input and an approximate ethanol-blend adjustment. FuelEconomy.gov provides US owner reports or EPA ratings when an exact match exists; other vehicles use the wizard inputs.",
+        "Vehicle photo" to "Wikipedia and Wikimedia Commons thumbnails are fetched through Coil. Results are best effort; use Find another car photo in Vehicle settings to retry with a different Commons image.",
         "Fuel prices" to "Live city petrol/diesel: API Mitra with an optional API key; PPAC-sourced fallback for Delhi, Mumbai, Chennai and Kolkata. Manual fuel prices are optional overrides. Other fuels may need a local tariff.",
     )
     rows.forEach { (title, description) -> AppCard { Label(title); Text(description) } }

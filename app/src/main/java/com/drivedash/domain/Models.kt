@@ -44,6 +44,9 @@ data class Vehicle(
     val source: String? = null,
     val imageUrl: String? = null,
     val imageSource: String? = null,
+    val ethanolBlendPercent: Double = 20.0,
+    val peakTrafficEfficiency: Double? = null,
+    val bestEfficiency: Double? = null,
 ) {
     val title get() = nickname?.takeIf { it.isNotBlank() } ?: "$brand $model"
 }

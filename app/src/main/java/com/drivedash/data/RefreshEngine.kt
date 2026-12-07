@@ -62,7 +62,7 @@ class RefreshEngine(private val ctx: Context) {
                 notices += "Set both Home and Work to see your commute"
             } else {
                 val r0 = old.route?.takeIf { it.dest == dest }
-                val reuse = !force && r0 != null && now - r0.fetchedAt < 8 * 60_000L &&
+                val reuse = !force && r0 != null && now - r0.fetchedAt < 3 * 60_000L &&
                     Geo.distanceM(r0.fromLat, r0.fromLng, fix.lat, fix.lng) < 300
                 val route = if (reuse) r0 else fetchRoute(fix, target, dest, now, notices) ?: r0
                 if (route != null && now - route.fetchedAt > 20 * 60_000L)
@@ -176,7 +176,8 @@ class RefreshEngine(private val ctx: Context) {
             val locs = "${fix.lat},${fix.lng}:${target.lat},${target.lng}"
             val sm = api.tomtom.route(locs).routes.firstOrNull()?.summary
             if (sm == null || sm.lengthInMeters <= 0) { notices += "No route found"; return null }
-            val dur = sm.travelTimeInSeconds.toDouble()
+            // TomTom travelTimeInSeconds is the traffic-aware route duration; keep that value for the ETA.
+            val dur = sm.travelTimeInSeconds.toDouble().coerceAtLeast(60.0)
             val stat = (sm.noTrafficTravelTimeInSeconds ?: (sm.travelTimeInSeconds - (sm.trafficDelayInSeconds ?: 0)))
                 .toDouble().coerceAtLeast(60.0)
             RouteInfo(sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0, trafficOf(dur / stat), now, fix.lat, fix.lng, dest)

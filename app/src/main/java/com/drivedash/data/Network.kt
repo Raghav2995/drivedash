@@ -78,6 +78,22 @@ interface WeatherApi {
 @Serializable data class WikiSearchQuery(val pages: List<WikiSearchPage> = emptyList())
 @Serializable data class WikiSearchResponse(val query: WikiSearchQuery? = null)
 
+interface CommonsApi {
+    @GET("w/api.php")
+    suspend fun searchImages(
+        @Query("action") action: String = "query",
+        @Query("generator") generator: String = "search",
+        @Query("gsrsearch") query: String,
+        @Query("gsrnamespace") namespace: Int = 6,
+        @Query("gsrlimit") limit: Int = 10,
+        @Query("prop") properties: String = "imageinfo",
+        @Query("iiprop") imageProperties: String = "url",
+        @Query("iiurlwidth") thumbWidth: Int = 900,
+        @Query("format") format: String = "json",
+        @Query("formatversion") formatVersion: Int = 2,
+    ): JsonElement
+}
+
 interface WikiApi {
     @GET("api/rest_v1/page/summary/{title}")
     suspend fun summary(@Path("title") title: String): WikiSummary
@@ -194,6 +210,7 @@ class Api private constructor(ctx: Context) {
     val tomtom: TomTomApi = retrofit(BuildConfig.TOMTOM_BASE_URL, tomtomClient).create(TomTomApi::class.java)
     val weather: WeatherApi = retrofit("https://api.open-meteo.com/", plain).create(WeatherApi::class.java)
     val wiki: WikiApi = retrofit("https://en.wikipedia.org/", plain).create(WikiApi::class.java)
+    val commons: CommonsApi = retrofit("https://commons.wikimedia.org/", plain).create(CommonsApi::class.java)
     val apimitraFuel: ApiMitraFuelApi = retrofit("https://api.apimitra.in/", apimitraClient).create(ApiMitraFuelApi::class.java)
     val ppacFuel: PpacFuelApi = retrofit("https://india-petroleum-api.vercel.app/", plain).create(PpacFuelApi::class.java)
     val epaMpg: EpaMpgApi = retrofit("https://www.fueleconomy.gov/", plain).create(EpaMpgApi::class.java)

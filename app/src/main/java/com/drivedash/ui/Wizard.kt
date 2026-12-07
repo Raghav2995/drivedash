@@ -37,9 +37,12 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
     var engine by remember { mutableStateOf(initial?.engine ?: "") }
     var trans by remember { mutableStateOf(initial?.transmission ?: "") }
     var useClaimed by remember { mutableStateOf(initial?.claimedEfficiency != null) }
-    var useOwnAverage by remember { mutableStateOf(initial?.userEfficiency != null) }
+    var usePeak by remember { mutableStateOf(initial?.peakTrafficEfficiency != null || initial?.userEfficiency != null) }
+    var useBest by remember { mutableStateOf(initial?.bestEfficiency != null) }
     var claimed by remember { mutableFloatStateOf(initial?.claimedEfficiency?.toFloat() ?: 18f) }
-    var real by remember { mutableFloatStateOf(initial?.userEfficiency?.toFloat() ?: 16f) }
+    var peak by remember { mutableFloatStateOf(initial?.peakTrafficEfficiency?.toFloat() ?: initial?.userEfficiency?.toFloat() ?: 16f) }
+    var best by remember { mutableFloatStateOf(initial?.bestEfficiency?.toFloat() ?: 22f) }
+    var ethanolBlend by remember { mutableFloatStateOf(initial?.ethanolBlendPercent?.toFloat() ?: 20f) }
 
     val brand = if (brandSel == OTHER) brandText.trim() else brandSel.orEmpty()
     val models = catalog.brands.firstOrNull { it.name == brandSel }?.models.orEmpty()
@@ -47,7 +50,9 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
     val modelEntry = models.firstOrNull { it.name == modelSel }
     val year = if (yearSel == OTHER) yearText.toIntOrNull() else yearSel?.toIntOrNull()
     val claimedV = claimed.toDouble().takeIf { useClaimed && it > 0 }
-    val realV = real.toDouble().takeIf { useOwnAverage && it > 0 }
+    val peakV = peak.toDouble().takeIf { usePeak && it > 0 }
+    val bestV = best.toDouble().takeIf { useBest && it > 0 }
+    val usesEthanolBlend = fuel == FuelType.PETROL || fuel == FuelType.HYBRID_PETROL
     val unit = fuel?.unit ?: "km/l"
 
     val canNext = when (step) {
@@ -73,10 +78,12 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                         Vehicle(brand, model, year!!, fuel!!, nickname.trim().ifBlank { null }, engine.trim().ifBlank { null },
                             trans.trim().ifBlank { null }, claimedV,
                             initial?.realWorldEfficiency?.takeIf { initial.brand == brand && initial.model == model && initial.year == year && initial.fuel == fuel },
-                            realV,
+                            initial?.userEfficiency?.takeIf { initial.brand == brand && initial.model == model && initial.year == year && initial.fuel == fuel },
                             source = initial?.source?.takeIf { initial.brand == brand && initial.model == model && initial.year == year },
                             imageUrl = initial?.imageUrl?.takeIf { initial.brand == brand && initial.model == model },
-                            imageSource = initial?.imageSource?.takeIf { initial.brand == brand && initial.model == model }),
+                            imageSource = initial?.imageSource?.takeIf { initial.brand == brand && initial.model == model },
+                            ethanolBlendPercent = ethanolBlend.toDouble().takeIf { usesEthanolBlend } ?: 0.0,
+                            peakTrafficEfficiency = peakV, bestEfficiency = bestV),
                     )
                 },
                 enabled = canNext, modifier = Modifier.weight(1f),
@@ -106,16 +113,22 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                 }
                 3 -> ChipPicker(FuelType.entries.map { it.label }, fuel?.label) { l -> fuel = FuelType.entries.first { it.label == l } }
                 else -> {
-                    Note("Mileage is optional. DriveDash can use a public owner-reported reference when the make, model, year and fuel match. You can add your own average or the brochure figure below.")
+                    Note("Add any readings you know. DriveDash uses peak-traffic mileage for slow trips and blends toward your best mileage on clearer, faster routes. A matching public reference may fill gaps; Reddit and Quora anecdotes are not consistent vehicle records.")
+                    if (usesEthanolBlend) EthanolBlendSlider(ethanolBlend) { ethanolBlend = it }
                     OptionalMileageSlider(
-                        title = "Your real-world average", unit = unit, value = real,
-                        enabled = useOwnAverage, onEnabledChange = { useOwnAverage = it }, fuel = fuel!!,
-                        onValueChange = { real = it },
-                    )
-                    OptionalMileageSlider(
-                        title = "Manufacturer claimed", unit = unit, value = claimed,
+                        title = "Factory claimed ARAI mileage", unit = unit, value = claimed,
                         enabled = useClaimed, onEnabledChange = { useClaimed = it }, fuel = fuel!!,
                         onValueChange = { claimed = it },
+                    )
+                    OptionalMileageSlider(
+                        title = "Your usual mileage in peak traffic hours", unit = unit, value = peak,
+                        enabled = usePeak, onEnabledChange = { usePeak = it }, fuel = fuel!!,
+                        onValueChange = { peak = it },
+                    )
+                    OptionalMileageSlider(
+                        title = "Your best mileage achieved", unit = unit, value = best,
+                        enabled = useBest, onEnabledChange = { useBest = it }, fuel = fuel!!,
+                        onValueChange = { best = it },
                     )
                     OutlinedTextField(nickname, { nickname = it }, label = { Text("Vehicle name (optional)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(engine, { engine = it }, label = { Text("Engine capacity (optional, e.g. 1.2 L)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -128,6 +141,33 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
     }
 }
 
+@Composable
+private fun EthanolBlendSlider(value: Float, onValueChange: (Float) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    var lastTick by remember { mutableIntStateOf(-1) }
+    AppCard {
+        Text("Ethanol blend", style = MaterialTheme.typography.titleMedium)
+        Text("${value.toInt()}% · E${value.toInt()}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            value = value.coerceIn(0f, 100f),
+            onValueChange = { raw ->
+                val tick = raw.roundToInt().coerceIn(0, 100)
+                if (tick != lastTick) {
+                    lastTick = tick
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+                onValueChange(tick.toFloat())
+            },
+            valueRange = 0f..100f,
+            steps = 99,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("E0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("E100", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Note("Used to adjust factory or online gasoline figures. Enter your real-world readings for the fuel you normally buy; those readings already include its blend.")
+    }
+}
 @Composable
 private fun OptionalMileageSlider(
     title: String,

@@ -3,6 +3,7 @@ package com.drivedash.widget
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.*
@@ -12,6 +13,7 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.action.ActionCallback
@@ -70,6 +72,9 @@ private fun costRating(trip: TripEstimate): WidgetRating {
 }
 
 class DriveDashWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Responsive(setOf(
+        DpSize(180.dp, 110.dp), DpSize(250.dp, 180.dp), DpSize(320.dp, 250.dp),
+    ))
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = Prefs(context).state.first()
         provideContent { GlanceTheme { WidgetContent(state) } }
@@ -110,6 +115,17 @@ private fun RowScope.Tile(host: String, content: @Composable ColumnScope.() -> U
 }
 
 @Composable
+private fun RowScope.CompactTile(host: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = GlanceModifier.defaultWeight().fillMaxHeight().padding(3.dp)
+            .background(ImageProvider(R.drawable.tile_bg))
+            .clickable(actionStartActivity(com.drivedash.LaunchActivity::class.java, actionParametersOf(WidgetHostKey to host)))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.Vertical.CenterVertically,
+        content = content,
+    )
+}
+@Composable
 private fun WidgetContent(s: AppState) {
     val snap = s.snapshot
     val route = snap.route
@@ -119,6 +135,7 @@ private fun WidgetContent(s: AppState) {
     val economyRating = trip?.let { economyRating(it, v) }
     val costRating = trip?.let(::costRating)
     val economyComparison = if (v?.claimedEfficiency != null) "VS CLAIMED" else "VS BASELINE"
+    val compact = LocalSize.current.height < 180.dp
 
     Column(GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_bg)).padding(7.dp)) {
         Row(GlanceModifier.fillMaxWidth().height(25.dp).padding(horizontal = 5.dp), verticalAlignment = Alignment.Vertical.CenterVertically) {
@@ -130,64 +147,86 @@ private fun WidgetContent(s: AppState) {
             else Image(ImageProvider(R.drawable.ic_refresh), "Refresh now",
                 GlanceModifier.size(22.dp).clickable(actionRunCallback<RefreshAction>()))
         }
-        Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
-            Tile("go-maps") {
-                T(snap.dest?.let { "TO ${it.label.uppercase()}" } ?: "COMMUTE", 9, true, Secondary)
-                if (route != null) {
-                    T(fmtDur(route.durationMin), 26, true)
-                    T("${fmtKm(route.distanceKm)} · ${route.traffic.label}", 10, color = trafficColor(route.traffic))
-                    T(if (s.settings.showEta) "ETA ${fmtTime(snap.updatedAt + (route.durationMin * 60_000).toLong())}" else "Usual ${fmtDur(route.staticMin)}", 9, color = Secondary)
-                } else {
-                    T("—", 20, true)
-                    T(if (s.home == null || s.work == null) "Set Home & Work" else "No route yet", 10, color = Secondary)
+        if (compact) {
+            Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                CompactTile("go-maps") {
+                    T(snap.dest?.let { "TO ${it.label.uppercase()}" } ?: "COMMUTE", 9, true, Secondary)
+                    T(route?.let { fmtDur(it.durationMin).replace(" h ", "h").replace(" min", "m").replace(" ", "") } ?: "—", 23, true)
                 }
-            }
-            Tile("efficiency") {
-                T("FUEL ECONOMY", 9, true, Secondary)
-                if (trip != null) {
-                    T(fmtEff(trip.predictedEff), 20, true)
-                    T(unit, 10, color = Secondary)
-                    LinearProgressIndicator(
-                        progress = economyRating?.progress ?: 0.05f,
-                        modifier = GlanceModifier.fillMaxWidth().height(4.dp), color = economyRating?.color ?: Accent,
-                        backgroundColor = cp(0xFF333B49, 0xFF333B49),
-                    )
-                    T("${economyRating?.label ?: "PREDICTED"} · $economyComparison", 9, true, economyRating?.color ?: Secondary)
-                } else {
-                    T("—", 20, true)
-                    T(if (v == null) "Set up vehicle" else "No mileage data", 10, color = Secondary)
-                }
-            }
-        }
-        Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
-            Tile("cost") {
-                T("TRIP COST", 9, true, Secondary)
-                when {
-                    trip?.cost != null -> {
-                        T(fmtRupees(trip.cost), 20, true)
-                        T("${fmtAmount(trip.consumption)} ${v?.fuel?.consumptionUnit ?: "L"}", 10, color = Secondary)
-                        T(trip.priceSource ?: "Fuel price estimate", 9, color = Secondary)
+                CompactTile("efficiency") {
+                    T("EXPECTED", 9, true, Secondary)
+                    if (trip != null) {
+                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                            T(fmtEff(trip.predictedEff), 21, true)
+                            Spacer(GlanceModifier.width(4.dp))
+                            T(unit, 9, color = Secondary)
+                        }
+                    } else {
+                        T("—", 20, true)
+                        T(if (v == null) "Set up vehicle" else "No estimate yet", 9, color = Secondary)
                     }
-                    trip != null -> { T("Price not set", 13, true); T("Using mileage estimate", 9, color = Secondary) }
-                    else -> { T("—", 20, true); T("No trip yet", 10, color = Secondary) }
-                }
-                if (trip != null) {
-                    LinearProgressIndicator(
-                        progress = costRating?.progress ?: 0.05f,
-                        modifier = GlanceModifier.fillMaxWidth().height(4.dp), color = costRating?.color ?: Accent,
-                        backgroundColor = cp(0xFF333B49, 0xFF333B49),
-                    )
-                    T("${costRating?.label ?: "—"} · COST VS BASELINE", 8, true, costRating?.color ?: Secondary)
                 }
             }
-            Tile("go-weather") {
-                val w = snap.weather
-                T("WEATHER", 9, true, Secondary)
-                if (w != null) {
-                    T("${w.emoji} ${w.tempC.toInt()}°C", 18, true)
-                    T(w.label, 10, color = Secondary)
-                    T("Humidity ${w.humidity}%", 9, color = Secondary)
-                } else { T("—", 20, true); T("No data yet", 10, color = Secondary) }
+        } else {
+            Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                Tile("go-maps") {
+                    T(route?.let { "TO ${snap.dest?.label?.uppercase() ?: "DESTINATION"}" } ?: "COMMUTE", 9, true, Secondary)
+                    if (route != null) {
+                        T(fmtDur(route.durationMin), 26, true)
+                        T("${fmtKm(route.distanceKm)} · ${route.traffic.label}", 10, color = trafficColor(route.traffic))
+                        T(if (s.settings.showEta) "ETA ${fmtTime(snap.updatedAt + (route.durationMin * 60_000).toLong())}" else "Usual ${fmtDur(route.staticMin)}", 9, color = Secondary)
+                    } else {
+                        T("—", 20, true)
+                        T(if (s.home == null || s.work == null) "Set Home & Work" else "No route yet", 10, color = Secondary)
+                    }
+                }
+                Tile("efficiency") {
+                    T("FUEL ECONOMY", 9, true, Secondary)
+                    if (trip != null) {
+                        T(fmtEff(trip.predictedEff), 20, true)
+                        T(unit, 10, color = Secondary)
+                        LinearProgressIndicator(
+                            progress = economyRating?.progress ?: 0.05f,
+                            modifier = GlanceModifier.fillMaxWidth().height(4.dp), color = economyRating?.color ?: Accent,
+                            backgroundColor = cp(0xFF333B49, 0xFF333B49),
+                        )
+                        T("${economyRating?.label ?: "PREDICTED"} · $economyComparison", 9, true, economyRating?.color ?: Secondary)
+                    } else {
+                        T("—", 20, true)
+                        T(if (v == null) "Set up vehicle" else "No mileage data", 10, color = Secondary)
+                    }
+                }
+            }
+            Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                Tile("cost") {
+                    T("TRIP COST", 9, true, Secondary)
+                    when {
+                        trip?.cost != null -> {
+                            T(fmtRupees(trip.cost), 20, true)
+                            T("${fmtAmount(trip.consumption)} ${v?.fuel?.consumptionUnit ?: "L"}", 10, color = Secondary)
+                            T(trip.priceSource ?: "Fuel price estimate", 9, color = Secondary)
+                        }
+                        trip != null -> { T("Price not set", 13, true); T("Using mileage estimate", 9, color = Secondary) }
+                        else -> { T("—", 20, true); T("No trip yet", 10, color = Secondary) }
+                    }
+                    if (trip != null) {
+                        LinearProgressIndicator(
+                            progress = costRating?.progress ?: 0.05f,
+                            modifier = GlanceModifier.fillMaxWidth().height(4.dp), color = costRating?.color ?: Accent,
+                            backgroundColor = cp(0xFF333B49, 0xFF333B49),
+                        )
+                        T("${costRating?.label ?: "—"} · COST VS BASELINE", 8, true, costRating?.color ?: Secondary)
+                    }
+                }
+                Tile("go-weather") {
+                    val w = snap.weather
+                    T("WEATHER", 9, true, Secondary)
+                    if (w != null) {
+                        T("${w.emoji} ${w.tempC.toInt()}°C", 18, true)
+                        T(w.label, 10, color = Secondary)
+                        T("Humidity ${w.humidity}%", 9, color = Secondary)
+                    } else { T("—", 20, true); T("No data yet", 10, color = Secondary) }
+                }
             }
         }
     }

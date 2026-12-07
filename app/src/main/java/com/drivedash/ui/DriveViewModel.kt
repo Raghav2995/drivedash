@@ -46,17 +46,20 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         val key = "${v.brand}|${v.model}|${v.year}|${v.fuel}"
         if (!force && attemptedVehicleLookup == key) return
         attemptedVehicleLookup = key
-        if (v.imageUrl != null && v.realWorldEfficiency != null) return
+        val needsPhoto = v.imageUrl == null || v.imageSource == "Wikipedia"
+        if (!needsPhoto && v.realWorldEfficiency != null) return
         viewModelScope.launch {
-            val image = if (v.imageUrl == null) fetchImage(v) else null
+            // Older saved Wikipedia URLs may be broken; replace them with a Commons thumbnail when possible.
+            val image = if (needsPhoto) fetchImage(v, preferCommons = v.imageUrl != null) else null
             val reference = if (v.realWorldEfficiency == null) fetchReferenceMileage(v) else null
             if (image != null || reference != null) {
                 prefs.update { s ->
                     val current = s.vehicle ?: return@update s
                     if (!sameVehicle(current, v)) return@update s
+                    val replaceOldPhoto = current.imageUrl == null || current.imageSource == "Wikipedia"
                     s.copy(vehicle = current.copy(
-                        imageUrl = current.imageUrl ?: image,
-                        imageSource = current.imageSource ?: image?.let { "Wikipedia" },
+                        imageUrl = if (replaceOldPhoto) image?.url ?: current.imageUrl else current.imageUrl,
+                        imageSource = if (replaceOldPhoto) image?.source ?: current.imageSource else current.imageSource,
                         realWorldEfficiency = current.realWorldEfficiency ?: reference?.first,
                         source = current.source ?: reference?.second,
                     ))
@@ -66,15 +69,46 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun fetchImage(v: Vehicle): String? {
+    fun retryVehiclePhoto() = viewModelScope.launch {
+        val v = state.value?.vehicle ?: return@launch
+        val image = fetchImage(v, preferCommons = true, excludedUrl = v.imageUrl) ?: return@launch
+        prefs.update { s ->
+            val current = s.vehicle ?: return@update s
+            if (!sameVehicle(current, v)) return@update s
+            s.copy(vehicle = current.copy(imageUrl = image.url, imageSource = image.source))
+        }
+        engine().recompute()
+    }
+
+    private data class VehicleImage(val url: String, val source: String)
+
+    private suspend fun fetchImage(v: Vehicle, preferCommons: Boolean = false, excludedUrl: String? = null): VehicleImage? {
         val candidates = listOf("${v.brand} ${v.model}", "${v.brand.removePrefix("Maruti ")} ${v.model}").distinct()
-        for (c in candidates) {
-            val r = runCatching { api.wiki.summary(c) }.getOrNull() ?: continue
-            if (r.type == "standard" && r.thumbnail != null) return r.thumbnail.source
+        if (!preferCommons) {
+            for (c in candidates) {
+                val r = runCatching { api.wiki.summary(c) }.getOrNull() ?: continue
+                r.thumbnail?.source?.takeIf { r.type == "standard" && it != excludedUrl }
+                    ?.let { return VehicleImage(it, "Wikipedia") }
+            }
+        }
+        for (q in candidates.flatMap { listOf("$it car", "$it vehicle photo") }) {
+            val result = runCatching { api.commons.searchImages(query = q) }.getOrNull() ?: continue
+            val pages = (result as? JsonObject)?.get("query")?.jsonObject?.get("pages") as? JsonArray ?: continue
+            for (page in pages) {
+                val images = (page as? JsonObject)?.get("imageinfo") as? JsonArray ?: continue
+                for (image in images) {
+                    val obj = image as? JsonObject ?: continue
+                    val mime = obj["mime"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (mime.isNotBlank() && !mime.startsWith("image/")) continue
+                    val url = (obj["thumburl"] ?: obj["url"])?.jsonPrimitive?.contentOrNull
+                    if (url != null && url != excludedUrl) return VehicleImage(url, "Wikimedia Commons")
+                }
+            }
         }
         for (q in candidates.map { "$it car" }) {
             val result = runCatching { api.wiki.search(query = q) }.getOrNull() ?: continue
-            result.query?.pages?.firstNotNullOfOrNull { it.thumbnail?.source }?.let { return it }
+            result.query?.pages?.firstNotNullOfOrNull { it.thumbnail?.source?.takeIf { url -> url != excludedUrl } }
+                ?.let { return VehicleImage(it, "Wikipedia") }
         }
         return null
     }

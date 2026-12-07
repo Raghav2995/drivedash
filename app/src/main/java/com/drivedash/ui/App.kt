@@ -58,7 +58,7 @@ private fun DriveDashNavigation(
                 onBack = if (nav.previousBackStackEntry != null) back else null)
         }
         composable("dashboard") { DashboardScreen(st, refreshing, { vm.refresh(true) }) { nav.navigate(it) } }
-        composable("vehicle") { VehicleScreen(st, back) { nav.navigate("setup") } }
+        composable("vehicle") { VehicleScreen(st, back, { nav.navigate("setup") }) { vm.retryVehiclePhoto() } }
         composable("places") { PlacesScreen(st, vm, back) }
         composable("prices") { PricesScreen(st, back, { vm.savePrices(it) }) { vm.refresh(true) } }
         composable("efficiency") { EfficiencyScreen(st, back) }
