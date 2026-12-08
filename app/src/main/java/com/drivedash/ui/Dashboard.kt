@@ -346,14 +346,14 @@ private fun BrandLogoBadge(v: Vehicle) {
     }
     val ink = Color(0xFF253348)
     Box(
-        Modifier.size(48.dp).clip(CircleShape).background(Color.White),
+        Modifier.size(52.dp).clip(CircleShape).background(Color.White),
         contentAlignment = Alignment.Center,
     ) {
         if (logo != null) {
             Image(
                 painter = painterResource(logo),
                 contentDescription = v.brand + " logo",
-                modifier = Modifier.fillMaxSize().padding(8.dp),
+                modifier = Modifier.fillMaxSize().padding(2.dp),
                 contentScale = ContentScale.Fit,
             )
         } else {
@@ -570,6 +570,7 @@ private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
         onClick = onClick,
     ) {
         Label("Estimated mileage")
+        Spacer(Modifier.height(5.dp))
         if (trip == null || vehicle == null) {
             Text("Mileage estimate appears when your vehicle and route are ready.")
             return@AppCard
@@ -586,17 +587,38 @@ private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
         }
         LinearProgressIndicator(
             progress = { mileageProgress.toFloat().coerceIn(.05f, 1f) },
-            modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp),
             color = tint,
             trackColor = Color(0xFF40B985).copy(alpha = .14f),
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Peak traffic", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE64B4B))
-            Text("Company claim", style = MaterialTheme.typography.labelSmall, color = Color(0xFF32A875))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Peak traffic",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFE64B4B),
+            )
+            VerticalDivider(
+                modifier = Modifier.height(15.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Text(
+                "Company claim",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF32A875),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            )
         }
+        Spacer(Modifier.height(7.dp))
         val range = if (trip.effLow != null && trip.effHigh != null)
             fmtEff(trip.effLow) + "–" + fmtEff(trip.effHigh) + " " + vehicle.fuel.unit
         else "Range unavailable"
+        Spacer(Modifier.height(3.dp))
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -644,6 +666,7 @@ private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.End,
         )
+        Spacer(Modifier.height(8.dp))
         val route = s.snapshot.route
         val efficiencyPoints = if (route == null) emptyList() else trend.points.mapNotNull { point ->
             TripCalculator.compute(s, route.copy(durationMin = point.etaMinutes))?.predictedEff

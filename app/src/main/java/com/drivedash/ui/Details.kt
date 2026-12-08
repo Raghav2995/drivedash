@@ -11,18 +11,29 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.drivedash.data.LocationProvider
@@ -124,28 +135,169 @@ fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>
 }
 
 @Composable
-fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle efficiency", onBack) {
-    val t = s.snapshot.trip; val v = s.vehicle
-    AppCard {
-        Label("Predicted for the current trip")
-        if (t == null || v == null) Text("No prediction yet.") else {
-            Text("${fmtEff(t.predictedEff)} ${v.fuel.unit}", style = MaterialTheme.typography.displayMedium)
-            t.effLow?.let { lo -> InfoRow("Likely range", "${fmtEff(lo)}–${fmtEff(t.effHigh ?: lo)} ${v.fuel.unit}") }
-            InfoRow("Baseline used", "${fmtEff(t.baselineEff)} ${v.fuel.unit}")
-            InfoRow("Baseline source", t.baselineKind)
-            InfoRow("Route adjustment", "${(100.0 * t.predictedEff / t.baselineEff).toInt()}% of baseline")
-            InfoRow("Manufacturer claimed", v.claimedEfficiency?.let { "${fmtEff(it)} ${v.fuel.unit}" } ?: "Not provided")
-            InfoRow("Average trip speed", "${t.avgSpeedKmh.toInt()} km/h")
-            s.snapshot.route?.let { InfoRow("Traffic delay", "${(it.durationMin - it.staticMin).coerceAtLeast(0.0).toInt()} min (${it.traffic.label})") }
+fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle Efficiency", onBack) {
+    val trip = s.snapshot.trip
+    val vehicle = s.vehicle
+    if (trip == null || vehicle == null) {
+        AppCard {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Icon(Icons.Filled.Speed, null, Modifier.padding(12.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Efficiency estimate", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Add a vehicle and a destination to see its expected mileage.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        return@Page
+    }
+
+    val peak = vehicle.peakTrafficEfficiency?.takeIf { it > 0.0 } ?: (trip.baselineEff * .65)
+    val claimed = vehicle.claimedEfficiency?.takeIf { it > peak }
+        ?: vehicle.bestEfficiency?.takeIf { it > peak }
+        ?: maxOf(trip.baselineEff, peak + .1)
+    val score = ((trip.predictedEff - peak) / (claimed - peak).coerceAtLeast(.1)).coerceIn(0.0, 1.0)
+    val red = Color(0xFFE64B4B)
+    val yellow = Color(0xFFF1C453)
+    val green = Color(0xFF32A875)
+    val scoreColor = if (score < .5) lerp(red, yellow, (score * 2).toFloat())
+        else lerp(yellow, green, ((score - .5) * 2).toFloat())
+    val scoreLabel = when {
+        score >= .85 -> "Excellent"
+        score >= .65 -> "Good"
+        score >= .35 -> "Average"
+        else -> "Low"
+    }
+    val rangeText = if (trip.effLow != null && trip.effHigh != null)
+        "${fmtEff(trip.effLow)}–${fmtEff(trip.effHigh)} ${vehicle.fuel.unit}"
+    else "Unavailable"
+    val route = s.snapshot.route
+    val trafficDelay = route?.let { (it.durationMin - it.staticMin).coerceAtLeast(0.0).toInt() }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Box(
+            Modifier.fillMaxWidth()
+                .background(Brush.linearGradient(listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = .22f),
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    MaterialTheme.colorScheme.surfaceContainerLow,
+                )))
+                .padding(20.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Label("Vehicle efficiency")
+                        Text(vehicle.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("${vehicle.brand} · ${vehicle.year} · ${vehicle.fuel.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Icon(Icons.Filled.Speed, "Efficiency", Modifier.padding(13.dp).size(25.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("ESTIMATED MILEAGE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(fmtEff(trip.predictedEff), style = MaterialTheme.typography.displayLarge, fontWeight = FontWeight.Bold, color = scoreColor)
+                            Text(vehicle.fuel.unit, modifier = Modifier.padding(bottom = 9.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Surface(shape = CircleShape, color = scoreColor.copy(alpha = .14f)) {
+                        Text(scoreLabel, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = scoreColor, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { score.toFloat().coerceIn(.04f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                    color = scoreColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Peak traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = red)
+                    VerticalDivider(Modifier.height(15.dp), thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Company claim", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = green, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
         }
     }
+
     AppCard {
-        Label("How this is estimated")
-            Note("This is an estimate, not a live measurement from the engine. DriveDash models fuel burnt while moving, fuel burnt while crawling or idling in traffic, and the cost of each stop-start, using this route's speed and TomTom's traffic delay. It is anchored to your own data: tank-to-tank mileage from your fill-up log first, then your peak-traffic and best readings, then your saved average or a reference figure. AC, hills, load, driving style and tyre pressure still matter.")
-        if (FuelLog.measured(s.fillUps) == null) Note("Tip: log two full-tank fill-ups (Dashboard → Fill-up log) to calibrate predictions to your car. This is the biggest single accuracy gain.")
+        Label("Trip snapshot")
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EfficiencyMetricTile(Icons.Filled.Timeline, "LIKELY RANGE", rangeText, Modifier.weight(1f))
+            EfficiencyMetricTile(Icons.Filled.Speed, "BASELINE", "${fmtEff(trip.baselineEff)} ${vehicle.fuel.unit}", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EfficiencyMetricTile(Icons.Filled.Traffic, "TRAFFIC DELAY", trafficDelay?.let { "$it min" } ?: "Unavailable", Modifier.weight(1f))
+            EfficiencyMetricTile(Icons.Filled.Route, "ROUTE FACTOR", "${(100.0 * trip.predictedEff / trip.baselineEff.coerceAtLeast(.1)).toInt()}% of baseline", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))
+        Spacer(Modifier.height(8.dp))
+        InfoRow("Baseline source", trip.baselineKind)
+        InfoRow("Average trip speed", "${trip.avgSpeedKmh.toInt()} km/h")
+        InfoRow("Manufacturer claimed", vehicle.claimedEfficiency?.let { "${fmtEff(it)} ${vehicle.fuel.unit}" } ?: "Not provided")
+        InfoRow("Fuel-stop count", route?.fuelStopsWithinFiveMinDetour?.toString() ?: "Unavailable")
+    }
+
+    AppCard {
+        Label("How DriveDash estimates mileage")
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "This is a route-based estimate, not a live engine reading. DriveDash accounts for moving fuel use, crawling and idling in traffic, and stop-starts using this route’s speed and traffic delay.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "The estimate is anchored to your own data first: tank-to-tank fill-ups, then peak-traffic and best readings, followed by your saved average or a reference figure. Air conditioning, hills, load, driving style, and tyre pressure can still change real-world results.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    AppCard {
+        val measured = FuelLog.measured(s.fillUps)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(Icons.Filled.LocalGasStation, null, Modifier.padding(9.dp).size(19.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(if (measured == null) "Improve your estimate" else "Your car is calibrated", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    if (measured == null) "Log two full-tank fill-ups to tune predictions to your car."
+                    else "Recent fill-up data is being used to personalize this trip estimate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
+@Composable
+private fun EfficiencyMetricTile(icon: ImageVector, label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2)
+        }
+    }
+}
 @Composable
 fun CostScreen(s: AppState, onBack: () -> Unit, openPrices: () -> Unit) = Page("Trip cost", onBack) {
     val t = s.snapshot.trip; val r = s.snapshot.route; val v = s.vehicle
