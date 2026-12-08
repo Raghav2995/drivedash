@@ -31,7 +31,11 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveVehicle(v: Vehicle, done: () -> Unit) = viewModelScope.launch {
-        prefs.update { it.copy(vehicle = v) }
+        prefs.update { s ->
+            // Fill-ups belong to a specific car; keep them when only editing the same vehicle.
+            val changed = s.vehicle != null && !sameVehicle(s.vehicle, v)
+            s.copy(vehicle = v, fillUps = if (changed) emptyList() else s.fillUps)
+        }
         engine().recompute()
         launchVehicleLookup(v, force = true)
         done()
@@ -201,10 +205,28 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
         prefs.update { it.copy(settings = it.settings.copy(themeMode = mode)) }
+        engine().recompute() // the Minimal widget can follow the chosen light/dark mode
     }
 
     fun setPalette(palette: ThemePalette) = viewModelScope.launch {
         prefs.update { it.copy(settings = it.settings.copy(palette = palette)) }
+        engine().recompute() // the Minimal widget follows the palette
+    }
+
+    fun setWidgetStyle(style: WidgetStyle) = viewModelScope.launch {
+        prefs.update { it.copy(settings = it.settings.copy(widgetStyle = style)) }
+        engine().recompute() // re-renders the widget
+    }
+
+    fun addFillUp(odometerKm: Double, amount: Double, full: Boolean) = viewModelScope.launch {
+        val now = System.currentTimeMillis()
+        prefs.update { s -> s.copy(fillUps = s.fillUps + FillUp(maxOf(now, (s.fillUps.maxOfOrNull { it.id } ?: 0L) + 1), now, odometerKm, amount, full)) }
+        engine().recompute()
+    }
+
+    fun deleteFillUp(id: Long) = viewModelScope.launch {
+        prefs.update { s -> s.copy(fillUps = s.fillUps.filterNot { it.id == id }) }
+        engine().recompute()
     }
 
     fun setPlace(isHome: Boolean, p: SavedPlace?) = viewModelScope.launch {

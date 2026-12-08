@@ -77,7 +77,11 @@ class DriveDashWidget : GlanceAppWidget() {
     ))
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = Prefs(context).state.first()
-        provideContent { GlanceTheme { WidgetContent(state) } }
+        provideContent {
+            GlanceTheme {
+                if (state.settings.widgetStyle == WidgetStyle.MINIMAL) MinimalWidgetContent(state) else WidgetContent(state)
+            }
+        }
     }
 }
 

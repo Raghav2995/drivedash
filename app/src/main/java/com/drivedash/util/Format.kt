@@ -14,6 +14,8 @@ fun fmtRupees(v: Double): String = "₹" + String.format(Locale.getDefault(), "%
 fun fmtAmount(v: Double): String = String.format(Locale.getDefault(), "%.1f", v)
 private val timeFmt = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 fun fmtTime(ms: Long): String = timeFmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
+private val dateFmt = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+fun fmtDate(ms: Long): String = dateFmt.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 fun fmtAgo(ms: Long): String {
     val m = (System.currentTimeMillis() - ms) / 60_000
     return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 48 * 60 -> "${m / 60} h ago"; else -> "${m / 1440} days ago" }

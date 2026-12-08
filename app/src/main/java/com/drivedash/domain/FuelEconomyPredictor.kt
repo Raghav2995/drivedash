@@ -1,6 +1,6 @@
 package com.drivedash.domain
 
-data class Prediction(val efficiency: Double, val avgSpeedKmh: Double, val factor: Double)
+data class Prediction(val efficiency: Double, val avgSpeedKmh: Double, val factor: Double, val spread: Double = 0.15)
 
 /**
  * Heuristic estimate, NOT a measurement. Traffic data alone cannot determine real consumption.
@@ -36,7 +36,8 @@ object FuelEconomyPredictor {
     }
 
     /** Returns (value, human-readable provenance). Claimed figures are discounted and labelled as such. */
-    fun baseline(v: Vehicle): Pair<Double, String>? {
+    fun baseline(v: Vehicle, measured: MeasuredEfficiency? = null): Pair<Double, String>? {
+        measured?.let { return it.value to "Measured from your last ${it.intervals} fill-up interval(s)" }
         val peak = v.peakTrafficEfficiency?.takeIf { it > 0.0 }
         val best = v.bestEfficiency?.takeIf { it > 0.0 }
         if (peak != null && best != null) return ((peak + best) / 2.0) to "Your peak-traffic and best mileage"
@@ -59,35 +60,28 @@ object FuelEconomyPredictor {
         return null
     }
 
-    /** Uses the driver's observed peak and best values as route-specific bounds when both are known. */
-    fun predict(v: Vehicle, base: Double, distanceKm: Double, durationMin: Double, staticMin: Double): Prediction {
-        val hours = (durationMin / 60.0).coerceAtLeast(1.0 / 60.0)
-        val speed = distanceKm / hours
-        val peak = v.peakTrafficEfficiency?.takeIf { it > 0.0 }
-        val best = v.bestEfficiency?.takeIf { it > 0.0 }
-        val ratio = durationMin / staticMin.coerceAtLeast(1.0)
-        if (peak != null && best != null) {
-            val speedQuality = ((speed - 10.0) / 50.0).coerceIn(0.0, 1.0)
-            val trafficQuality = (1.0 - (ratio - 1.0).coerceAtLeast(0.0) / 0.8).coerceIn(0.0, 1.0)
-            val quality = 0.65 * speedQuality + 0.35 * trafficQuality
-            val low = minOf(peak, best)
-            val high = maxOf(peak, best)
-            val estimate = low + (high - low) * quality
-            return Prediction(estimate, speed, estimate / base)
+    /**
+     * Physics-shaped estimate (see [FuelModel]) anchored to the best data available. [spread] is the +/- fraction
+     * used for the "likely range": tighter when calibrated to the driver's own fill-ups.
+     */
+    fun predict(
+        v: Vehicle, base: Double, distanceKm: Double, durationMin: Double, staticMin: Double,
+        measured: MeasuredEfficiency? = null,
+    ): Prediction {
+        val dist = distanceKm.coerceAtLeast(0.5)
+        val speed = dist / (durationMin / 60.0).coerceAtLeast(1.0 / 60.0)
+        val ratio = (durationMin / staticMin.coerceAtLeast(1.0)).coerceAtLeast(1.0)
+        val model = FuelModel.build(v, base, measured?.value)
+        val eff = 1.0 / model.perKm(speed, ratio, dist)
+        val hasPeak = (v.peakTrafficEfficiency ?: 0.0) > 0.0
+        val hasBest = (v.bestEfficiency ?: 0.0) > 0.0
+        val spread = when {
+            measured != null -> 0.07 + 0.03 * (3 - measured.intervals).coerceAtLeast(0)
+            hasPeak && hasBest -> 0.10
+            hasPeak || hasBest -> 0.13
+            else -> 0.18
         }
-        if (peak != null) {
-            val quality = 0.65 * ((speed - 10.0) / 50.0).coerceIn(0.0, 1.0) +
-                0.35 * (1.0 - (ratio - 1.0).coerceAtLeast(0.0) / 0.8).coerceIn(0.0, 1.0)
-            val estimate = peak * (0.85 + 0.30 * quality)
-            return Prediction(estimate, speed, estimate / base)
-        }
-        if (best != null) {
-            val quality = 0.65 * ((speed - 10.0) / 50.0).coerceIn(0.0, 1.0) +
-                0.35 * (1.0 - (ratio - 1.0).coerceAtLeast(0.0) / 0.8).coerceIn(0.0, 1.0)
-            val estimate = best * (0.85 + 0.15 * quality)
-            return Prediction(estimate, speed, estimate / base)
-        }
-        return predict(v.fuel, base, distanceKm, durationMin, staticMin)
+        return Prediction(eff, speed, eff / base, spread)
     }
 
     fun predict(fuel: FuelType, base: Double, distanceKm: Double, durationMin: Double, staticMin: Double): Prediction {
@@ -112,8 +106,9 @@ object TripCalculator {
     fun compute(state: AppState, route: RouteInfo?): TripEstimate? {
         val v = state.vehicle ?: return null
         route ?: return null
-        val (base, kind) = FuelEconomyPredictor.baseline(v) ?: return null
-        val p = FuelEconomyPredictor.predict(v, base, route.distanceKm, route.durationMin, route.staticMin)
+        val measured = FuelLog.measured(state.fillUps)
+        val (base, kind) = FuelEconomyPredictor.baseline(v, measured) ?: return null
+        val p = FuelEconomyPredictor.predict(v, base, route.distanceKm, route.durationMin, route.staticMin, measured)
         val cons = FuelCostCalculator.consumption(route.distanceKm, p.efficiency)
         val key = v.fuel.priceKey().name
         val livePrice = state.livePrices[key]?.takeIf {
@@ -123,6 +118,7 @@ object TripCalculator {
         return TripEstimate(
             p.efficiency, base, kind, p.avgSpeedKmh, cons,
             price?.let { cons * it.value }, price?.value, price?.updated, price?.source,
+            effLow = p.efficiency * (1.0 - p.spread), effHigh = p.efficiency * (1.0 + p.spread),
         )
     }
 }

@@ -100,6 +100,7 @@ fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle efficiency
         Label("Predicted for the current trip")
         if (t == null || v == null) Text("No prediction yet.") else {
             Text("${fmtEff(t.predictedEff)} ${v.fuel.unit}", style = MaterialTheme.typography.displayMedium)
+            t.effLow?.let { lo -> InfoRow("Likely range", "${fmtEff(lo)}–${fmtEff(t.effHigh ?: lo)} ${v.fuel.unit}") }
             InfoRow("Baseline used", "${fmtEff(t.baselineEff)} ${v.fuel.unit}")
             InfoRow("Baseline source", t.baselineKind)
             InfoRow("Route adjustment", "${(100.0 * t.predictedEff / t.baselineEff).toInt()}% of baseline")
@@ -110,7 +111,8 @@ fun EfficiencyScreen(s: AppState, onBack: () -> Unit) = Page("Vehicle efficiency
     }
     AppCard {
         Label("How this is estimated")
-            Note("This is a route-adjusted estimate, not a live measurement from the engine. DriveDash starts with your optional average or a matching online reference, then adjusts it for this route's speed, traffic delay and trip length. Actual fuel use also depends on load, AC, driving style, hills and tyre pressure.")
+            Note("This is an estimate, not a live measurement from the engine. DriveDash models fuel burnt while moving, fuel burnt while crawling or idling in traffic, and the cost of each stop-start, using this route's speed and TomTom's traffic delay. It is anchored to your own data: tank-to-tank mileage from your fill-up log first, then your peak-traffic and best readings, then your saved average or a reference figure. AC, hills, load, driving style and tyre pressure still matter.")
+        if (FuelLog.measured(s.fillUps) == null) Note("Tip: log two full-tank fill-ups (Dashboard → Fill-up log) to calibrate predictions to your car. This is the biggest single accuracy gain.")
     }
 }
 
@@ -195,6 +197,7 @@ fun AppearanceScreen(
     onBack: () -> Unit,
     setMode: (ThemeMode) -> Unit,
     setPalette: (ThemePalette) -> Unit,
+    setWidgetStyle: (WidgetStyle) -> Unit,
 ) = Page("Appearance", onBack) {
     AppCard {
         Label("Light and dark mode")
@@ -227,6 +230,15 @@ fun AppearanceScreen(
             )
         }
     }
+    AppCard {
+        Label("Widget style")
+        Note("Choose how the home-screen widget looks. The data and tap targets are the same in both styles; Minimal also follows your palette and light/dark choice.")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            WidgetStyle.entries.forEach { style ->
+                WidgetStyleOption(style, s.settings.widgetStyle == style) { setWidgetStyle(style) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -236,7 +248,7 @@ fun SourcesScreen(onBack: () -> Unit) = Page("Data sources", onBack) {
         "Place search" to "TomTom Search API. Navigation itself opens in the Google Maps app (no key needed).",
         "Weather" to "Open-Meteo.com (free tier is for non-commercial use; a commercial plan or another provider is required for a commercial release).",
         "Vehicle list" to "Bundled starter list of brands, models and approximate years. It has no mileage figures; the optional public lookup can add a reference when the vehicle matches.",
-        "Mileage" to "Your peak-traffic and best mileage can bound a route-specific estimate, with optional ARAI input and an approximate ethanol-blend adjustment. FuelEconomy.gov provides US owner reports or EPA ratings when an exact match exists; other vehicles use the wizard inputs.",
+        "Mileage" to "Predictions use an idle-burn + speed + stop-start model anchored to your fill-up log, or to your peak-traffic and best readings, or to your saved average. Optional ARAI input and an approximate ethanol-blend adjustment set the starting point when you have no personal data. FuelEconomy.gov provides US owner reports or EPA ratings when an exact match exists; other vehicles use the wizard inputs.",
         "Vehicle photo" to "Wikipedia and Wikimedia Commons thumbnails are fetched through Coil. Results are best effort; use Find another car photo in Vehicle settings to retry with a different Commons image.",
         "Fuel prices" to "Live city petrol/diesel: API Mitra with an optional API key; PPAC-sourced fallback for Delhi, Mumbai, Chennai and Kolkata. Manual fuel prices are optional overrides. Other fuels may need a local tariff.",
     )

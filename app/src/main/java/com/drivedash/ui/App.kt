@@ -66,7 +66,10 @@ private fun DriveDashNavigation(
         composable("weather") { WeatherScreen(st, back) }
         composable("widget") { WidgetScreen(st, back) { vm.setShowEta(it) } }
         composable("appearance") {
-            AppearanceScreen(st, back, { vm.setThemeMode(it) }, { vm.setPalette(it) })
+            AppearanceScreen(st, back, { vm.setThemeMode(it) }, { vm.setPalette(it) }, { vm.setWidgetStyle(it) })
+        }
+        composable("fuellog") {
+            FuelLogScreen(st, back, { odo, amount, full -> vm.addFillUp(odo, amount, full) }) { vm.deleteFillUp(it) }
         }
         composable("sources") { SourcesScreen(back) }
         composable("about") { AboutScreen(back) }

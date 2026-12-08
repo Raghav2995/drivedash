@@ -161,7 +161,10 @@ private fun EconomyCard(s: AppState, onClick: () -> Unit) {
             Text(fmtEff(t.predictedEff), style = MaterialTheme.typography.displayMedium)
             Spacer(Modifier.width(8.dp)); Text(v.fuel.unit, Modifier.padding(bottom = 8.dp))
         }
-        Text("Predicted for this trip", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            t.effLow?.let { lo -> "Predicted for this trip · ${fmtEff(lo)}–${fmtEff(t.effHigh ?: lo)}" } ?: "Predicted for this trip",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         InfoRow("Your baseline", "${fmtEff(t.baselineEff)} ${v.fuel.unit}")
         InfoRow("Baseline source", t.baselineKind)
@@ -194,7 +197,7 @@ private fun MenuCard(go: (String) -> Unit) {
     val items = listOf(
         Triple("Vehicle settings", "vehicle", Icons.Filled.DirectionsCar), Triple("Fuel prices", "prices", Icons.Filled.LocalGasStation),
         Triple("Locations", "places", Icons.Filled.Place), Triple("Widget", "widget", Icons.Filled.Widgets),
-        Triple("Appearance", "appearance", Icons.Filled.Palette),
+        Triple("Fill-up log", "fuellog", Icons.Filled.Speed), Triple("Appearance", "appearance", Icons.Filled.Palette),
         Triple("Data sources", "sources", Icons.Filled.Storage), Triple("About", "about", Icons.Filled.Info),
     )
     AppCard {
