@@ -34,13 +34,20 @@ import com.drivedash.widget.DriveDashWidgetReceiver
 fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit, retryPhoto: () -> Unit) = Page("Vehicle", onBack) {
     val v = s.vehicle
     var imageFailed by remember(v?.imageUrl) { mutableStateOf(false) }
+    var autoRetryUsed by remember(v?.brand, v?.model) { mutableStateOf(false) }
     if (v?.imageUrl != null && !imageFailed) {
         AsyncImage(
             model = v.imageUrl,
             contentDescription = v.title,
             modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp)),
             contentScale = ContentScale.Crop,
-            onError = { imageFailed = true },
+            onError = {
+                imageFailed = true
+                if (!autoRetryUsed) {
+                    autoRetryUsed = true
+                    retryPhoto()
+                }
+            },
         )
     } else if (v != null) {
         AppCard {
