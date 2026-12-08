@@ -53,8 +53,8 @@ fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit, retryPhoto:
 @Composable
 fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>) -> Unit, onRefreshLive: () -> Unit) {
     val keys = listOf(FuelType.PETROL, FuelType.DIESEL, FuelType.CNG, FuelType.LPG, FuelType.ELECTRIC)
-    val fields = remember(s.prices) {
-        mutableStateMapOf<FuelType, String>().apply { keys.forEach { put(it, s.prices[it.name]?.value?.toString() ?: "") } }
+    val fields = remember(s.prices, s.livePrices) {
+        mutableStateMapOf<FuelType, String>().apply { keys.forEach { put(it, (s.prices[it.name]?.value ?: s.livePrices[it.name]?.value)?.toString() ?: "") } }
     }
     val ctx = LocalContext.current
     Page("Fuel prices", onBack) {
@@ -74,7 +74,7 @@ fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>
                 Text(if (s.livePriceRefreshing) "Refreshing…" else "Refresh live prices")
             }
         }
-        Note("Manual prices are optional. A saved manual price takes priority; choose “Use live prices” to clear all manual overrides and fall back to live data.")
+        Note("Manual prices are optional. Saved manual prices take priority. “Use live prices” clears overrides and shows the latest fetched values in these fields; save them to make a manual override.")
         keys.forEach { k ->
             OutlinedTextField(fields[k] ?: "", { fields[k] = it }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("${k.label} (${k.priceUnit})") },
@@ -92,7 +92,7 @@ fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>
             OutlinedButton({
                 onSave(emptyMap())
                 Toast.makeText(ctx, "Using live prices where available", Toast.LENGTH_SHORT).show()
-            }, Modifier.fillMaxWidth()) { Text("Use live prices") }
+            }, Modifier.fillMaxWidth(), enabled = s.livePrices.isNotEmpty()) { Text("Use live prices") }
         }
     }
 }
