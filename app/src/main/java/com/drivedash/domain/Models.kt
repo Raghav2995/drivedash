@@ -48,6 +48,7 @@ data class Vehicle(
     val ethanolBlendPercent: Double = 20.0,
     val peakTrafficEfficiency: Double? = null,
     val bestEfficiency: Double? = null,
+    val brandLogoUrl: String? = null,
 ) {
     val title get() = nickname?.takeIf { it.isNotBlank() } ?: "$brand $model"
 }
@@ -56,6 +57,7 @@ data class Vehicle(
 data class WeatherInfo(
     val tempC: Double, val label: String, val emoji: String,
     val humidity: Int, val windKmh: Double, val rainPct: Int?, val fetchedAt: Long,
+    val visibilityMeters: Double? = null,
 )
 
 @Serializable
@@ -63,6 +65,7 @@ data class RouteInfo(
     val distanceKm: Double, val durationMin: Double, val staticMin: Double,
     val traffic: Traffic, val fetchedAt: Long,
     val fromLat: Double, val fromLng: Double, val dest: Dest,
+    val incidentTypes: List<String> = emptyList(),
 )
 
 @Serializable

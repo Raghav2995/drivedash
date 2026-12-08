@@ -211,7 +211,7 @@ class RefreshEngine(private val ctx: Context) {
         val r = api.weather.get(fix.lat, fix.lng)
         r.current?.let { c ->
             val (label, emoji) = WeatherCodes.describe(c.code, c.isDay == 1)
-            WeatherInfo(c.temp, label, emoji, c.humidity, c.wind, r.hourly?.pop?.firstOrNull(), now)
+            WeatherInfo(c.temp, label, emoji, c.humidity, c.wind, r.hourly?.pop?.firstOrNull(), now, c.visibilityMeters)
         }
     } catch (e: IOException) { null } catch (e: HttpException) { null } catch (e: SerializationException) { null }
 
@@ -221,13 +221,15 @@ class RefreshEngine(private val ctx: Context) {
         }
         return try {
             val locs = "${fix.lat},${fix.lng}:${target.lat},${target.lng}"
-            val sm = api.tomtom.route(locs).routes.firstOrNull()?.summary
+            val routeResult = api.tomtom.route(locs).routes.firstOrNull()
+            val sm = routeResult?.summary
             if (sm == null || sm.lengthInMeters <= 0) { notices += "No route found"; return null }
             // TomTom travelTimeInSeconds is the traffic-aware route duration; keep that value for the ETA.
             val dur = sm.travelTimeInSeconds.toDouble().coerceAtLeast(60.0)
             val stat = (sm.noTrafficTravelTimeInSeconds ?: (sm.travelTimeInSeconds - (sm.trafficDelayInSeconds ?: 0)))
                 .toDouble().coerceAtLeast(60.0)
-            RouteInfo(sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0, trafficOf(dur / stat), now, fix.lat, fix.lng, dest)
+            val incidents = routeResult?.sections.orEmpty().mapNotNull { it.simpleCategory?.uppercase() }.distinct()
+            RouteInfo(sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0, trafficOf(dur / stat), now, fix.lat, fix.lng, dest, incidents)
         } catch (e: HttpException) {
             notices += when (e.code()) {
                 429 -> "Daily TomTom limit reached – showing cached"

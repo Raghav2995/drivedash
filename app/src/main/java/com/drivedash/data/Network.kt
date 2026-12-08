@@ -18,7 +18,8 @@ data class TtSummary(
     val lengthInMeters: Int = 0, val travelTimeInSeconds: Int = 0,
     val noTrafficTravelTimeInSeconds: Int? = null, val trafficDelayInSeconds: Int? = null,
 )
-@Serializable data class TtRoute(val summary: TtSummary)
+@Serializable data class TtTrafficSection(val simpleCategory: String? = null)
+@Serializable data class TtRoute(val summary: TtSummary, val sections: List<TtTrafficSection> = emptyList())
 @Serializable data class TtRoutes(val routes: List<TtRoute> = emptyList())
 @Serializable data class TtPos(val lat: Double, val lon: Double)
 @Serializable data class TtAddress(val freeformAddress: String? = null)
@@ -36,6 +37,7 @@ interface TomTomApi {
         @Query("routeType") type: String = "fastest",
         @Query("departAt") departAt: String = "now",
         @Query("computeTravelTimeFor") all: String = "all",
+        @Query("sectionType") sectionType: String = "traffic",
     ): TtRoutes
 
     @GET("search/2/search/{query}.json")
@@ -55,6 +57,7 @@ data class OmCurrent(
     @SerialName("weather_code") val code: Int = 0,
     @SerialName("wind_speed_10m") val wind: Double = 0.0,
     @SerialName("is_day") val isDay: Int = 1,
+    @SerialName("visibility") val visibilityMeters: Double? = null,
 )
 @Serializable data class OmHourly(@SerialName("precipitation_probability") val pop: List<Int?> = emptyList())
 @Serializable data class OmResponse(val current: OmCurrent? = null, val hourly: OmHourly? = null)
@@ -64,7 +67,7 @@ interface WeatherApi {
     suspend fun get(
         @Query("latitude") lat: Double,
         @Query("longitude") lng: Double,
-        @Query("current") current: String = "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day",
+        @Query("current") current: String = "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day,visibility",
         @Query("hourly") hourly: String = "precipitation_probability",
         @Query("forecast_hours") hours: Int = 1,
         @Query("timezone") tz: String = "auto",
