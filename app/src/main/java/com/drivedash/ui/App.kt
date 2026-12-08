@@ -15,6 +15,7 @@ fun DriveDashRoot(deepLink: String?, onDeepLinkConsumed: () -> Unit) {
     val vm: DriveViewModel = viewModel()
     val state by vm.state.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val usualTrafficTrend by vm.usualTrafficTrend.collectAsStateWithLifecycle()
 
     DriveDashTheme(
         themeMode = state?.settings?.themeMode ?: ThemeMode.SYSTEM,
@@ -22,7 +23,7 @@ fun DriveDashRoot(deepLink: String?, onDeepLinkConsumed: () -> Unit) {
     ) {
         val st = state
         if (st == null) CenterLoading()
-        else DriveDashNavigation(st, vm, refreshing, deepLink, onDeepLinkConsumed)
+        else DriveDashNavigation(st, vm, refreshing, usualTrafficTrend, deepLink, onDeepLinkConsumed)
     }
 }
 
@@ -31,6 +32,7 @@ private fun DriveDashNavigation(
     st: AppState,
     vm: DriveViewModel,
     refreshing: Boolean,
+    usualTrafficTrend: UsualTrafficTrend,
     deepLink: String?,
     onDeepLinkConsumed: () -> Unit,
 ) {
@@ -57,7 +59,15 @@ private fun DriveDashNavigation(
             WizardScreen(vm.catalog, st.vehicle, onSave = { v -> vm.saveVehicle(v, toDashboard) },
                 onBack = if (nav.previousBackStackEntry != null) back else null)
         }
-        composable("dashboard") { DashboardScreen(st, refreshing, { vm.refresh(true) }) { nav.navigate(it) } }
+        composable("dashboard") {
+            DashboardScreen(
+                st,
+                refreshing,
+                usualTrafficTrend,
+                { vm.refresh(true) },
+                { vm.loadUsualTrafficTrend() },
+            ) { nav.navigate(it) }
+        }
         composable("vehicle") { VehicleScreen(st, back, { nav.navigate("setup") }) { vm.retryVehiclePhoto() } }
         composable("places") { PlacesScreen(st, vm, back) }
         composable("prices") { PricesScreen(st, back, { vm.savePrices(it) }) { vm.refreshLiveFuelPrices() } }

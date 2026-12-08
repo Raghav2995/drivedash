@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 data class TtSummary(
     val lengthInMeters: Int = 0, val travelTimeInSeconds: Int = 0,
     val noTrafficTravelTimeInSeconds: Int? = null, val trafficDelayInSeconds: Int? = null,
+    val historicTrafficTravelTimeInSeconds: Int? = null,
 )
 @Serializable data class TtTrafficSection(val simpleCategory: String? = null)
 @Serializable data class TtRoute(val summary: TtSummary, val sections: List<TtTrafficSection> = emptyList())

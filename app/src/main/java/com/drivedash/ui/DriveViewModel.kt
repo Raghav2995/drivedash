@@ -7,8 +7,26 @@ import com.drivedash.data.*
 import com.drivedash.domain.*
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+data class UsualTrafficPoint(val hourOfDay: Int, val etaMinutes: Double)
+data class UsualTrafficTrend(
+    val points: List<UsualTrafficPoint> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val profileDay: String? = null,
+)
 
 class DriveViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -18,6 +36,11 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<AppState?> = prefs.state.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
+    private val _usualTrafficTrend = MutableStateFlow(UsualTrafficTrend())
+    val usualTrafficTrend = _usualTrafficTrend.asStateFlow()
+    private val trendRequestSemaphore = Semaphore(3)
+    private var trendCacheKey: String? = null
+    private var trendCacheAt = 0L
     private var attemptedVehicleLookup: String? = null
     private var priceRefreshActive = false
 
@@ -28,6 +51,76 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _refreshing.value = true
             try { engine().refresh(force) } finally { _refreshing.value = false }
+        }
+    }
+
+    /** Load a cached weekday profile from TomTom's time-dependent historical traffic estimates. */
+    fun loadUsualTrafficTrend(force: Boolean = false) {
+        val current = state.value ?: return
+        val route = current.snapshot.route ?: run {
+            _usualTrafficTrend.value = UsualTrafficTrend(error = "Refresh traffic after setting a route.")
+            return
+        }
+        val target = when (route.dest) {
+            Dest.HOME -> current.home
+            Dest.WORK -> current.work
+        } ?: run {
+            _usualTrafficTrend.value = UsualTrafficTrend(error = "Set this destination to load the traffic profile.")
+            return
+        }
+
+        val now = LocalDateTime.now(ZoneId.systemDefault())
+        var profileDate = now.toLocalDate()
+        if (profileDate.dayOfWeek.value > 5) {
+            while (profileDate.dayOfWeek.value > 5) profileDate = profileDate.plusDays(1)
+        } else if (!profileDate.atTime(6, 0).isAfter(now)) {
+            profileDate = profileDate.plusDays(1)
+            while (profileDate.dayOfWeek.value > 5) profileDate = profileDate.plusDays(1)
+        }
+        val key = listOf(
+            "${route.fromLat},${route.fromLng}", "${target.lat},${target.lng}",
+            route.dest.name, profileDate.toString(),
+        ).joinToString("|")
+        if (_usualTrafficTrend.value.loading) return
+        if (!force && trendCacheKey == key && System.currentTimeMillis() - trendCacheAt < 6 * 60 * 60_000L &&
+            _usualTrafficTrend.value.points.size >= 3
+        ) return
+
+        _usualTrafficTrend.value = UsualTrafficTrend(loading = true, profileDay = profileDate.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() })
+        val locations = "${route.fromLat},${route.fromLng}:${target.lat},${target.lng}"
+        val hours = listOf(6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26)
+        viewModelScope.launch {
+            val points = coroutineScope {
+                hours.map { hour ->
+                    async {
+                        try {
+                            trendRequestSemaphore.withPermit {
+                                val departAt = profileDate.atStartOfDay().plusHours(hour.toLong())
+                                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US))
+                                val summary = api.tomtom.route(locations, traffic = false, departAt = departAt)
+                                    .routes.firstOrNull()?.summary ?: return@withPermit null
+                                val seconds = summary.historicTrafficTravelTimeInSeconds ?: summary.travelTimeInSeconds
+                                if (seconds <= 0) null else UsualTrafficPoint(hour, seconds / 60.0)
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull().sortedBy { it.hourOfDay }
+            }
+            trendCacheKey = key
+            trendCacheAt = System.currentTimeMillis()
+            _usualTrafficTrend.value = UsualTrafficTrend(
+                points = points,
+                error = when {
+                    points.size < 3 -> "Usual traffic couldn't be loaded. Check your TomTom key and connection."
+                    points.size < hours.size -> "Some departure times were unavailable; the graph shows the returned estimates."
+                    else -> null
+                },
+                profileDay = profileDate.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() },
+            )
         }
     }
 

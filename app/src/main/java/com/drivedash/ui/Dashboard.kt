@@ -4,8 +4,12 @@ package com.drivedash.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -29,9 +34,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -46,7 +58,14 @@ import com.drivedash.domain.*
 import com.drivedash.util.*
 
 @Composable
-fun DashboardScreen(s: AppState, refreshing: Boolean, onRefresh: () -> Unit, go: (String) -> Unit) {
+fun DashboardScreen(
+    s: AppState,
+    refreshing: Boolean,
+    usualTrafficTrend: UsualTrafficTrend,
+    onRefresh: () -> Unit,
+    onLoadUsualTrafficTrend: () -> Unit,
+    go: (String) -> Unit,
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -81,8 +100,8 @@ fun DashboardScreen(s: AppState, refreshing: Boolean, onRefresh: () -> Unit, go:
                 item { StatusBanner(s.snapshot, onRefresh) }
                 item { VehicleCard(s.vehicle) { go("vehicle") } }
                 item { PlacesRow(s, go) }
-                item { DrivingCard(s) }
-                item { EconomyCard(s) { go("efficiency") } }
+                item { DrivingCard(s, usualTrafficTrend, onLoadUsualTrafficTrend) }
+                item { EconomyCard(s, usualTrafficTrend, onLoadUsualTrafficTrend) { go("efficiency") } }
                 item { WeatherCard(s.snapshot) { go("weather") } }
                 item { MenuCard(go) }
             }
@@ -258,7 +277,7 @@ private fun PlaceChip(
 }
 
 @Composable
-private fun DrivingCard(s: AppState) {
+private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -> Unit) {
     val snap = s.snapshot
     val route = snap.route
     val trip = snap.trip
@@ -285,6 +304,8 @@ private fun DrivingCard(s: AppState) {
 
         val level = trafficLevel(route.traffic)
         val tint = levelColor(level)
+        var etaExpanded by remember(route.dest) { mutableStateOf(false) }
+        var costExpanded by remember(route.dest) { mutableStateOf(false) }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -293,6 +314,21 @@ private fun DrivingCard(s: AppState) {
             }
             SignalPill(route.traffic.label + " traffic", level, Icons.Filled.Traffic)
         }
+        TrendDisclosure(
+            title = "Usual ETA by departure time",
+            expanded = etaExpanded,
+            onToggle = {
+                etaExpanded = !etaExpanded
+                if (etaExpanded) onLoadTrend()
+            },
+            trend = trend,
+            points = trend.points.map { ChartValue(it.hourOfDay, it.etaMinutes) },
+            formatter = ::fmtDur,
+            subtitle = "Historical weekday traffic · typical drive time",
+            emptyMessage = "Set a route and refresh to load the usual traffic profile.",
+            startColor = MaterialTheme.colorScheme.tertiary,
+            endColor = MaterialTheme.colorScheme.error,
+        )
         val arrival = snap.updatedAt + (route.durationMin * 60_000).toLong()
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
             CompactMetric(Icons.Filled.Schedule, "Arrive", fmtTime(arrival), tint)
@@ -312,6 +348,25 @@ private fun DrivingCard(s: AppState) {
                     Text(trip.cost?.let(::fmtRupees) ?: "Add a fuel price", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
             }
+            val costPoints = trend.points.mapNotNull { point ->
+                TripCalculator.compute(s, route.copy(durationMin = point.etaMinutes))?.cost
+                    ?.let { ChartValue(point.hourOfDay, it) }
+            }
+            TrendDisclosure(
+                title = "Trip cost by departure time",
+                expanded = costExpanded,
+                onToggle = {
+                    costExpanded = !costExpanded
+                    if (costExpanded) onLoadTrend()
+                },
+                trend = trend,
+                points = costPoints,
+                formatter = ::fmtRupees,
+                subtitle = "Estimated fuel cost · uses your current fuel price",
+                emptyMessage = "Add or fetch a fuel price to see trip cost estimates.",
+                startColor = Color(0xFF40B985),
+                endColor = MaterialTheme.colorScheme.error,
+            )
         }
         Note("Traffic updated " + fmtAgo(route.fetchedAt))
     }
@@ -365,9 +420,10 @@ private fun CompactMetric(icon: ImageVector, label: String, value: String, color
 }
 
 @Composable
-private fun EconomyCard(s: AppState, onClick: () -> Unit) {
+private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -> Unit, onClick: () -> Unit) {
     val trip = s.snapshot.trip
     val vehicle = s.vehicle
+    var expanded by remember { mutableStateOf(false) }
     AppCard(
         modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
         onClick = onClick,
@@ -396,6 +452,182 @@ private fun EconomyCard(s: AppState, onClick: () -> Unit) {
             fmtEff(trip.effLow) + "–" + fmtEff(trip.effHigh) + " " + vehicle.fuel.unit
         else "Range unavailable"
         Text("Likely range  " + range, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val route = s.snapshot.route
+        val efficiencyPoints = if (route == null) emptyList() else trend.points.mapNotNull { point ->
+            TripCalculator.compute(s, route.copy(durationMin = point.etaMinutes))?.predictedEff
+                ?.let { ChartValue(point.hourOfDay, it) }
+        }
+        TrendDisclosure(
+            title = "Mileage by departure time",
+            expanded = expanded,
+            onToggle = {
+                expanded = !expanded
+                if (expanded) onLoadTrend()
+            },
+            trend = trend,
+            points = efficiencyPoints,
+            formatter = ::fmtEff,
+            subtitle = "Estimated ${vehicle.fuel.unit} · higher is better",
+            emptyMessage = "Refresh your route to load mileage by departure time.",
+            startColor = MaterialTheme.colorScheme.error,
+            endColor = Color(0xFF40B985),
+        )
+    }
+}
+
+private data class ChartValue(val hourOfDay: Int, val value: Double)
+
+@Composable
+private fun TrendDisclosure(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    trend: UsualTrafficTrend,
+    points: List<ChartValue>,
+    formatter: (Double) -> String,
+    subtitle: String,
+    emptyMessage: String,
+    startColor: Color,
+    endColor: Color,
+) {
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(170),
+        label = "trend-disclosure-arrow",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onToggle)
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Icon(
+                Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "Collapse graph" else "Expand graph",
+                modifier = Modifier.size(24.dp).rotate(arrowRotation),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(160)) + expandVertically(tween(220)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(180)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(
+                    (trend.profileDay?.let { "Typical $it · " } ?: "Typical weekday · ") + subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (trend.loading && points.size < 2) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Loading the usual traffic profile…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (points.size >= 2) {
+                    TrendLineChart(points, formatter, startColor, endColor)
+                } else if (!trend.loading) {
+                    Text(trend.error ?: emptyMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (trend.error != null && points.size >= 2) {
+                    Text(trend.error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrendLineChart(
+    points: List<ChartValue>,
+    formatter: (Double) -> String,
+    startColor: Color,
+    endColor: Color,
+) {
+    val surface = MaterialTheme.colorScheme.surfaceContainerLow
+    val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)
+    val low = points.minOf { it.value }
+    val high = points.maxOf { it.value }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("LOW  ${formatter(low)}", style = MaterialTheme.typography.labelSmall, color = startColor, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            Text("HIGH  ${formatter(high)}", style = MaterialTheme.typography.labelSmall, color = endColor, fontWeight = FontWeight.Bold)
+        }
+        Canvas(Modifier.fillMaxWidth().height(112.dp)) {
+            if (points.size < 2) return@Canvas
+            val left = 8.dp.toPx()
+            val right = size.width - left
+            val top = 10.dp.toPx()
+            val bottom = size.height - 10.dp.toPx()
+            val spread = high - low
+            val padding = if (spread > 0.001) spread * .16 else maxOf(high * .08, .5)
+            val minValue = (low - padding).coerceAtLeast(0.0)
+            val maxValue = high + padding
+            val valueSpan = (maxValue - minValue).coerceAtLeast(.001)
+            val coords = points.mapIndexed { index, point ->
+                val fraction = index.toFloat() / (points.lastIndex).coerceAtLeast(1)
+                val valueFraction = ((point.value - minValue) / valueSpan).toFloat().coerceIn(0f, 1f)
+                Offset(left + (right - left) * fraction, bottom - (bottom - top) * valueFraction)
+            }
+            for (fraction in listOf(.28f, .56f, .84f)) {
+                val y = top + (bottom - top) * fraction
+                drawLine(grid, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
+            }
+            val line = Path().apply {
+                moveTo(coords.first().x, coords.first().y)
+                coords.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            val fill = Path().apply {
+                addPath(line)
+                lineTo(coords.last().x, bottom)
+                lineTo(coords.first().x, bottom)
+                close()
+            }
+            drawPath(
+                fill,
+                Brush.verticalGradient(
+                    colors = listOf(startColor.copy(alpha = .27f), endColor.copy(alpha = .02f)),
+                    startY = top,
+                    endY = bottom,
+                ),
+            )
+            drawPath(
+                line,
+                Brush.horizontalGradient(listOf(startColor, endColor), startX = left, endX = right),
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+            coords.forEachIndexed { index, point ->
+                val fraction = index.toFloat() / points.lastIndex.coerceAtLeast(1)
+                val color = lerp(startColor, endColor, fraction)
+                drawCircle(color.copy(alpha = .16f), 10.dp.toPx(), point)
+                drawCircle(surface, 7.dp.toPx(), point)
+                drawCircle(color, 5.dp.toPx(), point)
+                drawCircle(surface, 1.8.dp.toPx(), point)
+            }
+        }
+        val labelIndexes = listOf(0, 3, 6, 9, points.lastIndex).distinct().filter { it in points.indices }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            labelIndexes.forEach { index ->
+                Text(
+                    formatHour(points[index].hourOfDay),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+        Text("Departure time", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun formatHour(hourOfDay: Int): String {
+    val hour = hourOfDay % 24
+    return when {
+        hour == 0 -> "12 AM"
+        hour < 12 -> "$hour AM"
+        hour == 12 -> "12 PM"
+        else -> "${hour - 12} PM"
     }
 }
 
