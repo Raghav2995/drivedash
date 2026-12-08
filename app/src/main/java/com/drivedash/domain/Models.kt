@@ -104,6 +104,7 @@ data class AppState(
     val settings: UiSettings = UiSettings(),
     val livePrices: Map<String, Price> = emptyMap(),
     val livePriceCity: String? = null,
+    val livePriceRequestedCity: String? = null,
     val livePriceFetchedAt: Long = 0,
     val livePriceRefreshing: Boolean = false,
     val livePriceStatus: String? = null,
@@ -114,6 +115,7 @@ data class AppState(
 fun fuelCityKey(value: String?): String {
     val key = value?.lowercase(Locale.ROOT)?.filter(Char::isLetterOrDigit).orEmpty()
     return when {
+        "gurugram" in key || "gurgaon" in key -> "gurugram"
         "delhi" in key -> "delhi"
         "bengaluru" in key || "bangalore" in key -> "bangalore"
         "bombay" in key || "mumbai" in key -> "mumbai"

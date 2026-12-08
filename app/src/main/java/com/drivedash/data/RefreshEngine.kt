@@ -21,7 +21,7 @@ import java.io.IOException
  * API-cost controls: the route call is skipped when the last route is < 8 min old, same destination and the
  * user moved < 300 m (unless forced); the weather call is skipped when < 9 min old. Failures keep cached data.
  */
-private data class LiveFuelPrices(val location: String, val values: Map<String, Price>)
+private data class LiveFuelPrices(val requestedCity: String, val location: String, val values: Map<String, Price>, val usedDelhiFallback: Boolean = false)
 
 class RefreshEngine(private val ctx: Context) {
     private val prefs = Prefs(ctx)
@@ -73,17 +73,21 @@ class RefreshEngine(private val ctx: Context) {
 
         var livePrices = state.livePrices
         var livePriceCity = state.livePriceCity
+        var livePriceRequestedCity = state.livePriceRequestedCity
         var livePriceFetchedAt = state.livePriceFetchedAt
+        var livePriceStatus = state.livePriceStatus
         val currentCity = snap.locName
-        val cityChanged = currentCity != null && fuelCityKey(currentCity) != fuelCityKey(livePriceCity)
-        if (currentCity != null && (force || cityChanged || livePriceFetchedAt == 0L || now - livePriceFetchedAt >= 6 * 60 * 60_000L)) {
+        val priceCityChanged = currentCity != null &&
+            fuelCityKey(currentCity) != fuelCityKey(livePriceRequestedCity ?: livePriceCity)
+        if (currentCity != null && (force || priceCityChanged || livePriceFetchedAt == 0L || now - livePriceFetchedAt >= 6 * 60 * 60_000L)) {
             fetchLiveFuelPrices(currentCity, now)?.let {
                 livePrices = it.values
                 livePriceCity = it.location
+                livePriceRequestedCity = it.requestedCity
                 livePriceFetchedAt = now
+                livePriceStatus = livePriceStatusFor(it)
             }
         }
-
         val finalSnapshot = snap.copy(
             updatedAt = if (fix != null) now else old.updatedAt,
             notice = notices.takeIf { it.isNotEmpty() }?.joinToString(" · "),
@@ -94,7 +98,9 @@ class RefreshEngine(private val ctx: Context) {
                 lastDest = dest ?: latest.lastDest,
                 livePrices = livePrices,
                 livePriceCity = livePriceCity,
+                livePriceRequestedCity = livePriceRequestedCity,
                 livePriceFetchedAt = livePriceFetchedAt,
+                livePriceStatus = livePriceStatus,
             )
             merged.copy(snapshot = finalSnapshot.copy(trip = TripCalculator.compute(merged, finalSnapshot.route)))
         }
@@ -105,31 +111,41 @@ class RefreshEngine(private val ctx: Context) {
     suspend fun refreshLivePrices(city: String): Boolean {
         val now = System.currentTimeMillis()
         val prices = fetchLiveFuelPrices(city, now) ?: return false
-        val source = prices.values.values.firstOrNull()?.source
         prefs.update { current ->
             val merged = current.copy(
-                snapshot = current.snapshot.copy(locName = prices.location),
                 livePrices = prices.values,
                 livePriceCity = prices.location,
+                livePriceRequestedCity = prices.requestedCity,
                 livePriceFetchedAt = now,
                 livePriceRefreshing = false,
-                livePriceStatus = "Updated for ${prices.location}${source?.let { " · $it" } ?: ""}",
+                livePriceStatus = livePriceStatusFor(prices),
             )
             merged.copy(snapshot = merged.snapshot.copy(trip = TripCalculator.compute(merged, merged.snapshot.route)))
         }
         DriveDashWidget().updateAll(ctx)
         return true
     }
+
     private suspend fun fetchLiveFuelPrices(city: String, now: Long): LiveFuelPrices? {
-        val apiCity = apiCityName(city)
-        val mitra = runCatching { api.apimitraFuel.city(apiCity) }.getOrNull()
-        if (mitra?.status == "ok") {
-            val updateAt = parseInstant(mitra.updatedAt ?: mitra.fetchedAt, now)
-            val values = buildMap {
-                (mitra.price?.petrol ?: mitra.petrol)?.priceValue()?.let { put(FuelType.PETROL.name, Price(it, updateAt, "API Mitra")) }
-                (mitra.price?.diesel ?: mitra.diesel)?.priceValue()?.let { put(FuelType.DIESEL.name, Price(it, updateAt, "API Mitra")) }
+        val cityPrices = fetchCityFuelPrices(city, now)
+        if (cityPrices != null) return cityPrices.copy(requestedCity = city)
+        if (fuelCityKey(city) == "delhi") return null
+        return fetchCityFuelPrices("Delhi", now)?.copy(requestedCity = city, usedDelhiFallback = true)
+    }
+
+    private suspend fun fetchCityFuelPrices(city: String, now: Long): LiveFuelPrices? {
+        for (apiCity in apiCityCandidates(city)) {
+            val mitra = runCatching { api.apimitraFuel.city(apiCity) }.getOrNull()
+            if (mitra?.status == "ok") {
+                val location = mitra.price?.location ?: mitra.location ?: apiCity
+                val updateAt = parseInstant(mitra.updatedAt ?: mitra.fetchedAt, now)
+                val values = buildMap {
+                    (mitra.price?.petrol ?: mitra.petrol)?.priceValue()?.let { put(FuelType.PETROL.name, Price(it, updateAt, "API Mitra")) }
+                    (mitra.price?.diesel ?: mitra.diesel)?.priceValue()?.let { put(FuelType.DIESEL.name, Price(it, updateAt, "API Mitra")) }
+                }
+                if (values.isNotEmpty() && fuelCityKey(location) == fuelCityKey(city))
+                    return LiveFuelPrices(city, location, values)
             }
-            if (values.isNotEmpty()) return LiveFuelPrices(mitra.price?.location ?: mitra.location ?: apiCity, values)
         }
 
         val slug = ppacCitySlug(city) ?: return null
@@ -141,9 +157,21 @@ class RefreshEngine(private val ctx: Context) {
             data.petrol[slug]?.let { put(FuelType.PETROL.name, Price(it, updated, "PPAC · $sourceDate")) }
             data.diesel[slug]?.let { put(FuelType.DIESEL.name, Price(it, updated, "PPAC · $sourceDate")) }
         }
-        return values.takeIf { it.isNotEmpty() }?.let { LiveFuelPrices(apiCity, it) }
+        return values.takeIf { it.isNotEmpty() }?.let { LiveFuelPrices(city, apiCityName(city), it) }
     }
 
+    private fun livePriceStatusFor(prices: LiveFuelPrices): String {
+        val source = prices.values.values.firstOrNull()?.source?.let { " · $it" }.orEmpty()
+        return if (prices.usedDelhiFallback)
+            "No live prices for ${prices.requestedCity}; showing Delhi prices$source"
+        else
+            "Updated for ${prices.location}$source"
+    }
+    private fun apiCityCandidates(raw: String): List<String> =
+        when (fuelCityKey(raw)) {
+            "gurugram" -> listOf("Gurgaon", "Gurugram")
+            else -> listOf(apiCityName(raw))
+        }
     private fun apiCityName(raw: String): String = when (fuelCityKey(raw)) {
         "delhi" -> "Delhi"
         "bangalore" -> "Bangalore"

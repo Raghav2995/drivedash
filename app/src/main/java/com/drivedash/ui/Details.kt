@@ -59,8 +59,8 @@ fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>
     val ctx = LocalContext.current
     Page("Fuel prices", onBack) {
         AppCard {
-            Label("Live local prices")
-            Note("Petrol and diesel prices are fetched for your city when available. Other fuels and tariffs can be added below as optional manual prices.")
+            Label("Live fuel prices")
+            Note("Petrol and diesel prices are fetched for your city when available. If unavailable, Delhi prices are shown as a fallback. Other fuels and tariffs can be added below as optional manual prices.")
             Text(s.livePriceCity ?: s.snapshot.locName ?: "No live city price loaded", style = MaterialTheme.typography.titleMedium)
             if (s.livePriceRefreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
             s.livePriceStatus?.let { Note(it) }
