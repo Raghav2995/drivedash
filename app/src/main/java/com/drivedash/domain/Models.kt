@@ -26,6 +26,7 @@ enum class FuelType(val label: String, val unit: String, val priceUnit: String, 
 @Serializable enum class ThemeMode { SYSTEM, LIGHT, DARK }
 @Serializable enum class ThemePalette { OCEAN, EMBER }
 @Serializable enum class WidgetStyle { CLASSIC, MINIMAL }
+@Serializable enum class CommuteTimingMode { LEAVE_NOW, DEPART_AT, ARRIVE_BY }
 
 @Serializable
 data class SavedPlace(val name: String, val address: String, val lat: Double, val lng: Double)
@@ -48,7 +49,6 @@ data class Vehicle(
     val ethanolBlendPercent: Double = 20.0,
     val peakTrafficEfficiency: Double? = null,
     val bestEfficiency: Double? = null,
-    val brandLogoUrl: String? = null,
 ) {
     val title get() = nickname?.takeIf { it.isNotBlank() } ?: "$brand $model"
 }
@@ -66,6 +66,11 @@ data class RouteInfo(
     val traffic: Traffic, val fetchedAt: Long,
     val fromLat: Double, val fromLng: Double, val dest: Dest,
     val incidentTypes: List<String> = emptyList(),
+    val timingMode: CommuteTimingMode = CommuteTimingMode.LEAVE_NOW,
+    val requestedTime: String? = null,
+    val departureAt: Long? = null,
+    val arrivalAt: Long? = null,
+    val fuelStopsWithinFiveMinDetour: Int? = null,
 )
 
 @Serializable
@@ -94,6 +99,8 @@ data class UiSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val palette: ThemePalette = ThemePalette.OCEAN,
     val widgetStyle: WidgetStyle = WidgetStyle.CLASSIC,
+    val commuteTimingMode: CommuteTimingMode = CommuteTimingMode.LEAVE_NOW,
+    val commuteTime: String = "08:00",
 )
 
 @Serializable

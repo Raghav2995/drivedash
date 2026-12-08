@@ -66,6 +66,7 @@ private fun DriveDashNavigation(
                 usualTrafficTrend,
                 { vm.refresh(true) },
                 { vm.loadUsualTrafficTrend() },
+                { mode, time -> vm.setCommuteTiming(mode, time) },
             ) { nav.navigate(it) }
         }
         composable("vehicle") { VehicleScreen(st, back, { nav.navigate("setup") }) { vm.retryVehiclePhoto() } }

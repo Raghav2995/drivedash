@@ -5,6 +5,7 @@ import androidx.glance.appwidget.updateAll
 import com.drivedash.BuildConfig
 import com.drivedash.domain.*
 import com.drivedash.widget.DriveDashWidget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -12,7 +13,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import retrofit2.HttpException
 import java.io.IOException
 
@@ -63,8 +69,14 @@ class RefreshEngine(private val ctx: Context) {
             } else {
                 val r0 = old.route?.takeIf { it.dest == dest }
                 val reuse = !force && r0 != null && now - r0.fetchedAt < 3 * 60_000L &&
-                    Geo.distanceM(r0.fromLat, r0.fromLng, fix.lat, fix.lng) < 300
-                val route = if (reuse) r0 else fetchRoute(fix, target, dest, now, notices) ?: r0
+                    Geo.distanceM(r0.fromLat, r0.fromLng, fix.lat, fix.lng) < 300 &&
+                    r0.timingMode == state.settings.commuteTimingMode && r0.requestedTime ==
+                    state.settings.commuteTime.takeIf { state.settings.commuteTimingMode != CommuteTimingMode.LEAVE_NOW }
+                val route = if (reuse) r0 else fetchRoute(
+                    fix, target, dest, now, notices,
+                    state.settings.commuteTimingMode,
+                    state.settings.commuteTime,
+                ) ?: r0
                 if (route != null && now - route.fetchedAt > 20 * 60_000L)
                     notices += "Traffic data is ${(now - route.fetchedAt) / 60_000} min old"
                 snap = snap.copy(dest = dest, route = route)
@@ -215,13 +227,30 @@ class RefreshEngine(private val ctx: Context) {
         }
     } catch (e: IOException) { null } catch (e: HttpException) { null } catch (e: SerializationException) { null }
 
-    private suspend fun fetchRoute(fix: Fix, target: SavedPlace, dest: Dest, now: Long, notices: MutableList<String>): RouteInfo? {
+    private suspend fun fetchRoute(
+        fix: Fix,
+        target: SavedPlace,
+        dest: Dest,
+        now: Long,
+        notices: MutableList<String>,
+        timingMode: CommuteTimingMode = CommuteTimingMode.LEAVE_NOW,
+        requestedTime: String? = null,
+    ): RouteInfo? {
         if (BuildConfig.TOMTOM_API_KEY.isBlank() && BuildConfig.TOMTOM_BASE_URL.contains("api.tomtom.com")) {
             notices += "TomTom API key not configured"; return null
         }
         return try {
             val locs = "${fix.lat},${fix.lng}:${target.lat},${target.lng}"
-            val routeResult = api.tomtom.route(locs).routes.firstOrNull()
+            val plannedAt = if (timingMode == CommuteTimingMode.LEAVE_NOW) null else nextPlannedTime(requestedTime, now)
+            val dateTime = plannedAt?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            val response = when {
+                timingMode == CommuteTimingMode.ARRIVE_BY && dateTime != null ->
+                    api.tomtom.route(locs, departAt = null, arriveAt = dateTime)
+                timingMode == CommuteTimingMode.DEPART_AT && dateTime != null ->
+                    api.tomtom.route(locs, departAt = dateTime)
+                else -> api.tomtom.route(locs)
+            }
+            val routeResult = response.routes.firstOrNull()
             val sm = routeResult?.summary
             if (sm == null || sm.lengthInMeters <= 0) { notices += "No route found"; return null }
             // TomTom travelTimeInSeconds is the traffic-aware route duration; keep that value for the ETA.
@@ -229,7 +258,25 @@ class RefreshEngine(private val ctx: Context) {
             val stat = (sm.noTrafficTravelTimeInSeconds ?: (sm.travelTimeInSeconds - (sm.trafficDelayInSeconds ?: 0)))
                 .toDouble().coerceAtLeast(60.0)
             val incidents = routeResult?.sections.orEmpty().mapNotNull { it.simpleCategory?.uppercase() }.distinct()
-            RouteInfo(sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0, trafficOf(dur / stat), now, fix.lat, fix.lng, dest, incidents)
+            val fuelStops = routeResult?.let { fetchFuelStopsAlongRoute(it) }
+            val apiDeparture = parseTomTomTime(sm.departureTime)
+            val apiArrival = parseTomTomTime(sm.arrivalTime)
+            val plannedEpoch = plannedAt?.toInstant()?.toEpochMilli()
+            val departureAt = when (timingMode) {
+                CommuteTimingMode.LEAVE_NOW -> apiDeparture
+                CommuteTimingMode.DEPART_AT -> plannedEpoch ?: apiDeparture
+                CommuteTimingMode.ARRIVE_BY -> apiDeparture ?: plannedEpoch?.minus((dur * 60_000).toLong())
+            }
+            val arrivalAt = when (timingMode) {
+                CommuteTimingMode.ARRIVE_BY -> plannedEpoch ?: apiArrival
+                CommuteTimingMode.LEAVE_NOW, CommuteTimingMode.DEPART_AT -> apiArrival ?: departureAt?.plus((dur * 60_000).toLong())
+            }
+            RouteInfo(
+                sm.lengthInMeters / 1000.0, dur / 60.0, stat / 60.0,
+                trafficOf(dur / stat), now, fix.lat, fix.lng, dest, incidents,
+                timingMode, requestedTime.takeIf { timingMode != CommuteTimingMode.LEAVE_NOW },
+                departureAt, arrivalAt, fuelStops,
+            )
         } catch (e: HttpException) {
             notices += when (e.code()) {
                 429 -> "Daily TomTom limit reached – showing cached"
@@ -238,6 +285,39 @@ class RefreshEngine(private val ctx: Context) {
             }; null
         } catch (e: IOException) { notices += "Offline – showing cached"; null
         } catch (e: SerializationException) { notices += "Unexpected routing response"; null }
+    }
+
+    private suspend fun fetchFuelStopsAlongRoute(route: TtRoute): Int? {
+        val points = route.legs.flatMap { it.points }
+        if (points.size < 2) return null
+        val maxPoints = 100
+        val sampled = if (points.size <= maxPoints) points else
+            (0 until maxPoints).map { index -> points[index * (points.size - 1) / (maxPoints - 1)] }
+        val body = TtAlongRouteBody(
+            TtAlongRouteShape(sampled.map { TtAlongRoutePoint(it.latitude, it.longitude) })
+        )
+        return try {
+            api.tomtom.petrolStationsAlongRoute(body = body).summary?.totalResults?.coerceAtLeast(0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fuel-stop search is supplementary; never discard a valid route if it is unavailable.
+            null
+        }
+    }
+
+    private fun nextPlannedTime(time: String?, nowMillis: Long): ZonedDateTime? {
+        val localTime = time?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: return null
+        val now = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault())
+        var date = now.toLocalDate()
+        if (!date.atTime(localTime).isAfter(now.toLocalDateTime())) date = date.plusDays(1)
+        return date.atTime(localTime).atZone(ZoneId.systemDefault())
+    }
+
+    private fun parseTomTomTime(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+        return runCatching { OffsetDateTime.parse(value).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { LocalDateTime.parse(value).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }.getOrNull()
     }
 
     private fun secs(s: String?) = s?.removeSuffix("s")?.toDoubleOrNull() ?: 0.0

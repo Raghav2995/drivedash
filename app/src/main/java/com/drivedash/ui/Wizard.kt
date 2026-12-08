@@ -82,7 +82,6 @@ fun WizardScreen(catalog: Catalog, initial: Vehicle?, onSave: (Vehicle) -> Unit,
                             source = initial?.source?.takeIf { initial.brand == brand && initial.model == model && initial.year == year },
                             imageUrl = initial?.imageUrl?.takeIf { initial.brand == brand && initial.model == model },
                             imageSource = initial?.imageSource?.takeIf { initial.brand == brand && initial.model == model },
-                            brandLogoUrl = initial?.brandLogoUrl?.takeIf { initial.brand == brand },
                             ethanolBlendPercent = ethanolBlend.toDouble().takeIf { usesEthanolBlend } ?: 0.0,
                             peakTrafficEfficiency = peakV, bestEfficiency = bestV),
                     )

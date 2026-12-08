@@ -18,10 +18,19 @@ data class TtSummary(
     val lengthInMeters: Int = 0, val travelTimeInSeconds: Int = 0,
     val noTrafficTravelTimeInSeconds: Int? = null, val trafficDelayInSeconds: Int? = null,
     val historicTrafficTravelTimeInSeconds: Int? = null,
+    val departureTime: String? = null,
+    val arrivalTime: String? = null,
 )
 @Serializable data class TtTrafficSection(val simpleCategory: String? = null)
-@Serializable data class TtRoute(val summary: TtSummary, val sections: List<TtTrafficSection> = emptyList())
+@Serializable data class TtGeometryPoint(val latitude: Double, val longitude: Double)
+@Serializable data class TtRouteLeg(val points: List<TtGeometryPoint> = emptyList())
+@Serializable data class TtRoute(val summary: TtSummary, val sections: List<TtTrafficSection> = emptyList(), val legs: List<TtRouteLeg> = emptyList())
 @Serializable data class TtRoutes(val routes: List<TtRoute> = emptyList())
+@Serializable data class TtAlongRoutePoint(val lat: Double, val lon: Double)
+@Serializable data class TtAlongRouteShape(val points: List<TtAlongRoutePoint>)
+@Serializable data class TtAlongRouteBody(val route: TtAlongRouteShape)
+@Serializable data class TtAlongRouteSummary(val totalResults: Int = 0)
+@Serializable data class TtAlongRouteResponse(val summary: TtAlongRouteSummary? = null)
 @Serializable data class TtPos(val lat: Double, val lon: Double)
 @Serializable data class TtAddress(val freeformAddress: String? = null)
 @Serializable data class TtPoi(val name: String? = null)
@@ -36,10 +45,21 @@ interface TomTomApi {
         @Query("traffic") traffic: Boolean = true,
         @Query("travelMode") mode: String = "car",
         @Query("routeType") type: String = "fastest",
-        @Query("departAt") departAt: String = "now",
+        @Query("departAt") departAt: String? = "now",
+        @Query("arriveAt") arriveAt: String? = null,
         @Query("computeTravelTimeFor") all: String = "all",
         @Query("sectionType") sectionType: String = "traffic",
     ): TtRoutes
+
+    @POST("search/2/searchAlongRoute/{query}.json")
+    suspend fun petrolStationsAlongRoute(
+        @Path("query") query: String = "petrol",
+        @Query("maxDetourTime") maxDetourTime: Int = 300,
+        @Query("categorySet") categorySet: String = "7311",
+        @Query("limit") limit: Int = 20,
+        @Query("view") view: String = "IN",
+        @Body body: TtAlongRouteBody,
+    ): TtAlongRouteResponse
 
     @GET("search/2/search/{query}.json")
     suspend fun search(

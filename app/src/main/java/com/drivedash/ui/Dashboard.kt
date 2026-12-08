@@ -1,6 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.drivedash.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -17,7 +20,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +40,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
@@ -48,14 +54,20 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.drivedash.data.LocationProvider
 import com.drivedash.domain.*
 import com.drivedash.util.*
+import java.util.Locale
+import kotlin.math.ceil
 
 @Composable
 fun DashboardScreen(
@@ -64,6 +76,7 @@ fun DashboardScreen(
     usualTrafficTrend: UsualTrafficTrend,
     onRefresh: () -> Unit,
     onLoadUsualTrafficTrend: () -> Unit,
+    onSetCommuteTiming: (CommuteTimingMode, String?) -> Unit,
     go: (String) -> Unit,
 ) {
     Scaffold(
@@ -99,6 +112,7 @@ fun DashboardScreen(
             ) {
                 item { StatusBanner(s.snapshot, onRefresh) }
                 item { VehicleCard(s.vehicle) { go("vehicle") } }
+                item { CommuteTimingSelector(s.settings, onSetCommuteTiming) }
                 item { PlacesRow(s, go) }
                 item { DrivingCard(s, usualTrafficTrend, onLoadUsualTrafficTrend) }
                 item { EconomyCard(s, usualTrafficTrend, onLoadUsualTrafficTrend) { go("efficiency") } }
@@ -107,6 +121,108 @@ fun DashboardScreen(
             }
         }
     }
+}
+
+@Composable
+private fun CommuteTimingSelector(
+    settings: UiSettings,
+    onSelect: (CommuteTimingMode, String?) -> Unit,
+) {
+    var pickerMode by remember { mutableStateOf<CommuteTimingMode?>(null) }
+    val time = formatClockTime(settings.commuteTime)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TimingChip(
+            title = "Leave now",
+            subtitle = null,
+            selected = settings.commuteTimingMode == CommuteTimingMode.LEAVE_NOW,
+            modifier = Modifier.weight(1f),
+        ) { onSelect(CommuteTimingMode.LEAVE_NOW, null) }
+        TimingChip(
+            title = "Depart by",
+            subtitle = time.takeIf { settings.commuteTimingMode == CommuteTimingMode.DEPART_AT },
+            selected = settings.commuteTimingMode == CommuteTimingMode.DEPART_AT,
+            modifier = Modifier.weight(1f),
+        ) { pickerMode = CommuteTimingMode.DEPART_AT }
+        TimingChip(
+            title = "Arrive by",
+            subtitle = time.takeIf { settings.commuteTimingMode == CommuteTimingMode.ARRIVE_BY },
+            selected = settings.commuteTimingMode == CommuteTimingMode.ARRIVE_BY,
+            modifier = Modifier.weight(1f),
+        ) { pickerMode = CommuteTimingMode.ARRIVE_BY }
+    }
+    pickerMode?.let { mode ->
+        TimingPickerDialog(
+            mode = mode,
+            initialTime = settings.commuteTime,
+            onDismiss = { pickerMode = null },
+            onConfirm = { value ->
+                pickerMode = null
+                onSelect(mode, value)
+            },
+        )
+    }
+}
+
+@Composable
+private fun TimingChip(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 52.dp),
+        label = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Text(title, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                if (subtitle != null) Text(subtitle, maxLines = 1, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            }
+        },
+        leadingIcon = if (selected) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null,
+    )
+}
+
+@Composable
+private fun TimingPickerDialog(
+    mode: CommuteTimingMode,
+    initialTime: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val pieces = remember(initialTime) { initialTime.split(":") }
+    val initialHour = pieces.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 8
+    val initialMinute = pieces.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val state = rememberTimePickerState(initialHour, initialMinute, is24Hour = false)
+    val haptics = LocalHapticFeedback.current
+    var lastSelection by remember(state) { mutableIntStateOf(state.hour * 60 + state.minute) }
+    LaunchedEffect(state.hour, state.minute) {
+        val selection = state.hour * 60 + state.minute
+        if (selection != lastSelection) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            lastSelection = selection
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (mode == CommuteTimingMode.DEPART_AT) "Depart by" else "Arrive by") },
+        text = { TimePicker(state = state) },
+        confirmButton = {
+            TextButton(onClick = { onConfirm("%02d:%02d".format(Locale.US, state.hour, state.minute)) }) { Text("Set time") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun formatClockTime(value: String): String {
+    val parts = value.split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 8
+    val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    val suffix = if (hour < 12) "AM" else "PM"
+    val displayHour = when (val h = hour % 12) { 0 -> 12; else -> h }
+    return "%d:%02d %s".format(Locale.US, displayHour, minute, suffix)
 }
 
 @Composable
@@ -215,26 +331,41 @@ private fun VehicleCard(v: Vehicle?, onClick: () -> Unit) {
 
 @Composable
 private fun BrandLogoBadge(v: Vehicle) {
-    var failed by remember(v.brandLogoUrl) { mutableStateOf(false) }
+    val brand = v.brand.lowercase(Locale.ROOT)
+    val logo = when {
+        "hyundai" in brand -> com.drivedash.R.drawable.logo_hyundai
+        "honda" in brand -> com.drivedash.R.drawable.logo_honda
+        "toyota" in brand -> com.drivedash.R.drawable.logo_toyota
+        "tata" in brand -> com.drivedash.R.drawable.logo_tata
+        "mahindra" in brand -> com.drivedash.R.drawable.logo_mahindra
+        "volkswagen" in brand || brand.trim() == "vw" -> com.drivedash.R.drawable.logo_volkswagen
+        "skoda" in brand || "škoda" in brand -> com.drivedash.R.drawable.logo_skoda
+        "kia" in brand -> com.drivedash.R.drawable.logo_kia
+        "maruti" in brand || "suzuki" in brand -> com.drivedash.R.drawable.logo_suzuki
+        else -> null
+    }
+    val ink = Color(0xFF253348)
     Box(
         Modifier.size(48.dp).clip(CircleShape).background(Color.White),
         contentAlignment = Alignment.Center,
     ) {
-        if (v.brandLogoUrl != null && !failed) {
-            AsyncImage(
-                model = v.brandLogoUrl,
+        if (logo != null) {
+            Image(
+                painter = painterResource(logo),
                 contentDescription = v.brand + " logo",
-                modifier = Modifier.fillMaxSize().padding(5.dp),
+                modifier = Modifier.fillMaxSize().padding(8.dp),
                 contentScale = ContentScale.Fit,
-                onError = { failed = true },
             )
         } else {
-            val monogram = v.brand.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString("")
-            Text(monogram.ifBlank { "車" }, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+            Text(
+                brand.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                color = ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Black,
+            )
         }
     }
 }
-
 @Composable
 private fun PlacesRow(s: AppState, go: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -282,6 +413,7 @@ private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
     val route = snap.route
     val trip = snap.trip
     val fuel = s.vehicle?.fuel
+    val context = LocalContext.current
     AppCard(
         modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
     ) {
@@ -293,7 +425,6 @@ private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
                 } ?: "Saved destination"
                 Text("To " + destination, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Filled.Route, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
         }
         if (route == null) {
             Spacer(Modifier.height(6.dp))
@@ -312,6 +443,9 @@ private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
                 Text("Estimated drive", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 RollingDigits(fmtDur(route.durationMin), MaterialTheme.typography.displayMedium, tint)
             }
+            IconButton(onClick = { openRouteInMaps(context, s, route) }) {
+                Icon(Icons.Filled.Route, "Open route in Google Maps", tint = MaterialTheme.colorScheme.primary)
+            }
             SignalPill(route.traffic.label + " traffic", level, Icons.Filled.Traffic)
         }
         TrendDisclosure(
@@ -324,14 +458,20 @@ private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
             trend = trend,
             points = trend.points.map { ChartValue(it.hourOfDay, it.etaMinutes) },
             formatter = ::fmtDur,
+            axisTop = chartAxisTop(maxOf(route.staticMin * 3.0, trend.points.maxOfOrNull { it.etaMinutes } ?: route.durationMin), 15.0),
             subtitle = "Historical weekday traffic · typical drive time",
             emptyMessage = "Set a route and refresh to load the usual traffic profile.",
-            startColor = MaterialTheme.colorScheme.tertiary,
-            endColor = MaterialTheme.colorScheme.error,
+            lowValueColor = Color(0xFF32A875),
+            highValueColor = Color(0xFFE64B4B),
         )
-        val arrival = snap.updatedAt + (route.durationMin * 60_000).toLong()
+        val arrival = route.arrivalAt ?: (snap.updatedAt + (route.durationMin * 60_000).toLong())
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            CompactMetric(Icons.Filled.Schedule, "Arrive", fmtTime(arrival), tint)
+            if (route.timingMode == CommuteTimingMode.ARRIVE_BY) {
+                val leaveAround = route.departureAt ?: (arrival - (route.durationMin * 60_000).toLong())
+                CompactMetric(Icons.Filled.Schedule, "Leave around", fmtTime(leaveAround), tint)
+            } else {
+                CompactMetric(Icons.Filled.Schedule, "Arrive", fmtTime(arrival), tint)
+            }
             CompactMetric(Icons.Filled.Straighten, "Distance", fmtKm(route.distanceKm), MaterialTheme.colorScheme.primary)
             CompactMetric(Icons.Filled.Timeline, "Usual", fmtDur(route.staticMin), MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -362,10 +502,11 @@ private fun DrivingCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
                 trend = trend,
                 points = costPoints,
                 formatter = ::fmtRupees,
+                axisTop = chartAxisTop(costPoints.maxOfOrNull { it.value } ?: (trip.cost ?: 100.0), 100.0),
                 subtitle = "Estimated fuel cost · uses your current fuel price",
                 emptyMessage = "Add or fetch a fuel price to see trip cost estimates.",
-                startColor = Color(0xFF40B985),
-                endColor = MaterialTheme.colorScheme.error,
+                lowValueColor = Color(0xFF32A875),
+                highValueColor = Color(0xFFE64B4B),
             )
         }
         Note("Traffic updated " + fmtAgo(route.fetchedAt))
@@ -433,25 +574,76 @@ private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
             Text("Mileage estimate appears when your vehicle and route are ready.")
             return@AppCard
         }
-        val ratio = trip.predictedEff / trip.baselineEff.coerceAtLeast(0.1)
-        val level = efficiencyLevel(ratio)
-        val tint = levelColor(level)
+        val (peakMileage, claimedMileage) = mileageReferenceBounds(vehicle, trip)
+        val mileageProgress = ((trip.predictedEff - peakMileage) / (claimedMileage - peakMileage)).coerceIn(0.0, 1.0)
+        val level = efficiencyLevel(mileageProgress)
+        val tint = mileageColor(mileageProgress)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             RollingDigits(fmtEff(trip.predictedEff), MaterialTheme.typography.displayMedium, tint)
             Text(vehicle.fuel.unit, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            SignalPill(level.label, level, Icons.Filled.Speed)
+            SignalPill(level.label, level, Icons.Filled.Speed, tint)
         }
         LinearProgressIndicator(
-            progress = { (ratio / 1.15).toFloat().coerceIn(.05f, 1f) },
+            progress = { mileageProgress.toFloat().coerceIn(.05f, 1f) },
             modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
             color = tint,
-            trackColor = tint.copy(alpha = .15f),
+            trackColor = Color(0xFF40B985).copy(alpha = .14f),
         )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Peak traffic", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE64B4B))
+            Text("Company claim", style = MaterialTheme.typography.labelSmall, color = Color(0xFF32A875))
+        }
         val range = if (trip.effLow != null && trip.effHigh != null)
             fmtEff(trip.effLow) + "–" + fmtEff(trip.effHigh) + " " + vehicle.fuel.unit
         else "Range unavailable"
-        Text("Likely range  " + range, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Likely range  " + range,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .72f),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.LocalGasStation,
+                        contentDescription = "Petrol pumps along the route",
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        s.snapshot.route?.fuelStopsWithinFiveMinDetour?.toString() ?: "—",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                        "pumps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+        }
+        Text(
+            "Fuel pumps within 5 min detour",
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+        )
         val route = s.snapshot.route
         val efficiencyPoints = if (route == null) emptyList() else trend.points.mapNotNull { point ->
             TripCalculator.compute(s, route.copy(durationMin = point.etaMinutes))?.predictedEff
@@ -467,10 +659,11 @@ private fun EconomyCard(s: AppState, trend: UsualTrafficTrend, onLoadTrend: () -
             trend = trend,
             points = efficiencyPoints,
             formatter = ::fmtEff,
+            axisTop = chartAxisTop(maxOf(claimedMileage * 1.1, efficiencyPoints.maxOfOrNull { it.value } ?: trip.predictedEff), if (vehicle.fuel == FuelType.ELECTRIC) 2.0 else 5.0),
             subtitle = "Estimated ${vehicle.fuel.unit} · higher is better",
             emptyMessage = "Refresh your route to load mileage by departure time.",
-            startColor = MaterialTheme.colorScheme.error,
-            endColor = Color(0xFF40B985),
+            lowValueColor = Color(0xFFE64B4B),
+            highValueColor = Color(0xFF32A875),
         )
     }
 }
@@ -485,10 +678,11 @@ private fun TrendDisclosure(
     trend: UsualTrafficTrend,
     points: List<ChartValue>,
     formatter: (Double) -> String,
+    axisTop: Double,
     subtitle: String,
     emptyMessage: String,
-    startColor: Color,
-    endColor: Color,
+    lowValueColor: Color,
+    highValueColor: Color,
 ) {
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -525,7 +719,7 @@ private fun TrendDisclosure(
                     Text("Loading the usual traffic profile…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (points.size >= 2) {
-                    TrendLineChart(points, formatter, startColor, endColor)
+                    TrendLineChart(points, formatter, axisTop, lowValueColor, highValueColor)
                 } else if (!trend.loading) {
                     Text(trend.error ?: emptyMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -541,69 +735,75 @@ private fun TrendDisclosure(
 private fun TrendLineChart(
     points: List<ChartValue>,
     formatter: (Double) -> String,
-    startColor: Color,
-    endColor: Color,
+    axisTop: Double,
+    lowValueColor: Color,
+    highValueColor: Color,
 ) {
     val surface = MaterialTheme.colorScheme.surfaceContainerLow
     val grid = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)
-    val low = points.minOf { it.value }
-    val high = points.maxOf { it.value }
+    val axisMax = axisTop.coerceAtLeast(1.0)
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("LOW  ${formatter(low)}", style = MaterialTheme.typography.labelSmall, color = startColor, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("HIGH  ${formatter(high)}", style = MaterialTheme.typography.labelSmall, color = endColor, fontWeight = FontWeight.Bold)
-        }
-        Canvas(Modifier.fillMaxWidth().height(112.dp)) {
-            if (points.size < 2) return@Canvas
-            val left = 8.dp.toPx()
-            val right = size.width - left
-            val top = 10.dp.toPx()
-            val bottom = size.height - 10.dp.toPx()
-            val spread = high - low
-            val padding = if (spread > 0.001) spread * .16 else maxOf(high * .08, .5)
-            val minValue = (low - padding).coerceAtLeast(0.0)
-            val maxValue = high + padding
-            val valueSpan = (maxValue - minValue).coerceAtLeast(.001)
-            val coords = points.mapIndexed { index, point ->
-                val fraction = index.toFloat() / (points.lastIndex).coerceAtLeast(1)
-                val valueFraction = ((point.value - minValue) / valueSpan).toFloat().coerceIn(0f, 1f)
-                Offset(left + (right - left) * fraction, bottom - (bottom - top) * valueFraction)
+        Row(Modifier.fillMaxWidth().height(112.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.width(43.dp).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(formatter(axisMax), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(formatter(axisMax / 2.0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(formatter(0.0), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
-            for (fraction in listOf(.28f, .56f, .84f)) {
-                val y = top + (bottom - top) * fraction
-                drawLine(grid, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
-            }
-            val line = Path().apply {
-                moveTo(coords.first().x, coords.first().y)
-                coords.drop(1).forEach { lineTo(it.x, it.y) }
-            }
-            val fill = Path().apply {
-                addPath(line)
-                lineTo(coords.last().x, bottom)
-                lineTo(coords.first().x, bottom)
-                close()
-            }
-            drawPath(
-                fill,
-                Brush.verticalGradient(
-                    colors = listOf(startColor.copy(alpha = .27f), endColor.copy(alpha = .02f)),
-                    startY = top,
-                    endY = bottom,
-                ),
-            )
-            drawPath(
-                line,
-                Brush.horizontalGradient(listOf(startColor, endColor), startX = left, endX = right),
-                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-            coords.forEachIndexed { index, point ->
-                val fraction = index.toFloat() / points.lastIndex.coerceAtLeast(1)
-                val color = lerp(startColor, endColor, fraction)
-                drawCircle(color.copy(alpha = .16f), 10.dp.toPx(), point)
-                drawCircle(surface, 7.dp.toPx(), point)
-                drawCircle(color, 5.dp.toPx(), point)
-                drawCircle(surface, 1.8.dp.toPx(), point)
+            Canvas(Modifier.weight(1f).fillMaxHeight()) {
+                if (points.size < 2) return@Canvas
+                val left = 8.dp.toPx()
+                val right = size.width - left
+                val top = 10.dp.toPx()
+                val bottom = size.height - 10.dp.toPx()
+                val coords = points.mapIndexed { index, point ->
+                    val fraction = index.toFloat() / points.lastIndex.coerceAtLeast(1)
+                    val valueFraction = (point.value / axisMax).toFloat().coerceIn(0f, 1f)
+                    Offset(left + (right - left) * fraction, bottom - (bottom - top) * valueFraction)
+                }
+                for (fraction in listOf(0f, .5f, 1f)) {
+                    val y = bottom - (bottom - top) * fraction
+                    drawLine(grid, Offset(left, y), Offset(right, y), strokeWidth = 1.dp.toPx())
+                }
+                val line = Path().apply {
+                    moveTo(coords.first().x, coords.first().y)
+                    coords.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                val fill = Path().apply {
+                    addPath(line)
+                    lineTo(coords.last().x, bottom)
+                    lineTo(coords.first().x, bottom)
+                    close()
+                }
+                drawPath(
+                    fill,
+                    Brush.verticalGradient(
+                        colors = listOf(highValueColor.copy(alpha = .24f), lowValueColor.copy(alpha = .015f)),
+                        startY = top,
+                        endY = bottom,
+                    ),
+                )
+                val pointColors = points.map { point ->
+                    lerp(lowValueColor, highValueColor, (point.value / axisMax).toFloat().coerceIn(0f, 1f))
+                }
+                for (index in 0 until coords.lastIndex) {
+                    drawLine(
+                        Brush.linearGradient(listOf(pointColors[index], pointColors[index + 1]), coords[index], coords[index + 1]),
+                        coords[index],
+                        coords[index + 1],
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                coords.forEachIndexed { index, point ->
+                    val color = pointColors[index]
+                    drawCircle(color.copy(alpha = .16f), 10.dp.toPx(), point)
+                    drawCircle(surface, 7.dp.toPx(), point)
+                    drawCircle(color, 5.dp.toPx(), point)
+                    drawCircle(surface, 1.8.dp.toPx(), point)
+                }
             }
         }
         val labelIndexes = listOf(0, 3, 6, 9, points.lastIndex).distinct().filter { it in points.indices }
@@ -621,6 +821,11 @@ private fun TrendLineChart(
     }
 }
 
+private fun chartAxisTop(maxValue: Double, step: Double): Double {
+    val safeStep = step.coerceAtLeast(.1)
+    return maxOf(safeStep, ceil(maxValue.coerceAtLeast(safeStep) / safeStep) * safeStep)
+}
+
 private fun formatHour(hourOfDay: Int): String {
     val hour = hourOfDay % 24
     return when {
@@ -629,6 +834,18 @@ private fun formatHour(hourOfDay: Int): String {
         hour == 12 -> "12 PM"
         else -> "${hour - 12} PM"
     }
+}
+
+private fun openRouteInMaps(context: android.content.Context, state: AppState, route: RouteInfo) {
+    val destination = when (route.dest) {
+        Dest.HOME -> state.home
+        Dest.WORK -> state.work
+    } ?: return
+    val origin = Uri.encode("${route.fromLat},${route.fromLng}")
+    val target = Uri.encode("${destination.lat},${destination.lng}")
+    val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&origin=$origin&destination=$target&travelmode=driving")
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        .onFailure { Toast.makeText(context, "Couldn't open Google Maps", Toast.LENGTH_SHORT).show() }
 }
 
 @Composable
@@ -718,6 +935,23 @@ private fun efficiencyLevel(ratio: Double) = when {
     else -> IndicatorLevel.POOR
 }
 
+private fun mileageReferenceBounds(vehicle: Vehicle, trip: TripEstimate): Pair<Double, Double> {
+    val low = vehicle.peakTrafficEfficiency?.takeIf { it > 0.0 } ?: trip.baselineEff * .65
+    val high = vehicle.claimedEfficiency?.takeIf { it > low }
+        ?: vehicle.bestEfficiency?.takeIf { it > low }
+        ?: maxOf(trip.baselineEff, low * 1.15)
+    return low to maxOf(high, low + .1)
+}
+
+private fun mileageColor(progress: Double): Color {
+    val red = Color(0xFFE64B4B)
+    val yellow = Color(0xFFF1C453)
+    val green = Color(0xFF32A875)
+    val p = progress.coerceIn(0.0, 1.0)
+    return if (p <= .5) lerp(red, yellow, (p * 2).toFloat())
+    else lerp(yellow, green, ((p - .5) * 2).toFloat())
+}
+
 @Composable
 private fun levelColor(level: IndicatorLevel): Color {
     val dark = MaterialTheme.colorScheme.surface.luminance() < .35f
@@ -730,8 +964,8 @@ private fun levelColor(level: IndicatorLevel): Color {
 }
 
 @Composable
-private fun SignalPill(label: String, level: IndicatorLevel, icon: ImageVector) {
-    val color = levelColor(level)
+private fun SignalPill(label: String, level: IndicatorLevel, icon: ImageVector, colorOverride: Color? = null) {
+    val color = colorOverride ?: levelColor(level)
     Surface(color = color.copy(alpha = .14f), shape = CircleShape) {
         Row(
             Modifier.padding(horizontal = 11.dp, vertical = 7.dp),

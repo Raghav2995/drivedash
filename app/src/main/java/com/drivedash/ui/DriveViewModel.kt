@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -51,6 +52,24 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _refreshing.value = true
             try { engine().refresh(force) } finally { _refreshing.value = false }
+        }
+    }
+
+    fun setCommuteTiming(mode: CommuteTimingMode, timeOfDay: String? = null) {
+        viewModelScope.launch {
+            prefs.update { current ->
+                current.copy(settings = current.settings.copy(
+                    commuteTimingMode = mode,
+                    commuteTime = timeOfDay ?: current.settings.commuteTime,
+                ))
+            }
+            while (_refreshing.value) delay(100)
+            _refreshing.value = true
+            try {
+                engine().refresh(force = true)
+            } finally {
+                _refreshing.value = false
+            }
         }
     }
 
@@ -187,14 +206,12 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && attemptedVehicleLookup == key) return
         attemptedVehicleLookup = key
         val needsPhoto = v.imageUrl == null || v.imageSource == "Wikipedia"
-        val needsBrandLogo = v.brandLogoUrl == null
-        if (!needsPhoto && !needsBrandLogo && v.realWorldEfficiency != null) return
+        if (!needsPhoto && v.realWorldEfficiency != null) return
         viewModelScope.launch {
             // Older saved Wikipedia URLs may be broken; replace them with a Commons thumbnail when possible.
             val image = if (needsPhoto) fetchImage(v, preferCommons = v.imageUrl != null) else null
-            val brandLogo = if (needsBrandLogo) fetchBrandLogo(v.brand) else null
             val reference = if (v.realWorldEfficiency == null) fetchReferenceMileage(v) else null
-            if (image != null || brandLogo != null || reference != null) {
+            if (image != null || reference != null) {
                 prefs.update { s ->
                     val current = s.vehicle ?: return@update s
                     if (!sameVehicle(current, v)) return@update s
@@ -202,7 +219,6 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
                     s.copy(vehicle = current.copy(
                         imageUrl = if (replaceOldPhoto) image?.url ?: current.imageUrl else current.imageUrl,
                         imageSource = if (replaceOldPhoto) image?.source ?: current.imageSource else current.imageSource,
-                        brandLogoUrl = current.brandLogoUrl ?: brandLogo,
                         realWorldEfficiency = current.realWorldEfficiency ?: reference?.first,
                         source = current.source ?: reference?.second,
                     ))
@@ -256,21 +272,6 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    private suspend fun fetchBrandLogo(brand: String): String? {
-        val result = runCatching { api.commons.searchImages(query = "$brand car manufacturer logo", limit = 6) }.getOrNull() ?: return null
-        val pages = (result as? JsonObject)?.get("query")?.jsonObject?.get("pages") as? JsonArray ?: return null
-        for (page in pages) {
-            val images = (page as? JsonObject)?.get("imageinfo") as? JsonArray ?: continue
-            for (image in images) {
-                val obj = image as? JsonObject ?: continue
-                val mime = obj["mime"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (mime.isNotBlank() && !mime.startsWith("image/")) continue
-                val url = (obj["thumburl"] ?: obj["url"])?.jsonPrimitive?.contentOrNull
-                if (url != null) return url
-            }
-        }
-        return null
-    }
     /** FuelEconomy.gov My MPG data consists of voluntary US owner reports, so only a close exact match is used. */
     private suspend fun fetchReferenceMileage(v: Vehicle): Pair<Double, String>? {
         if (v.fuel !in setOf(FuelType.PETROL, FuelType.DIESEL, FuelType.HYBRID_PETROL, FuelType.HYBRID_DIESEL, FuelType.ELECTRIC)) return null
