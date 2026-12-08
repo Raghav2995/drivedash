@@ -101,6 +101,25 @@ class RefreshEngine(private val ctx: Context) {
         DriveDashWidget().updateAll(ctx)
     }
 
+    /** Refresh fuel prices independently from route/weather refreshes. */
+    suspend fun refreshLivePrices(city: String): Boolean {
+        val now = System.currentTimeMillis()
+        val prices = fetchLiveFuelPrices(city, now) ?: return false
+        val source = prices.values.values.firstOrNull()?.source
+        prefs.update { current ->
+            val merged = current.copy(
+                snapshot = current.snapshot.copy(locName = prices.location),
+                livePrices = prices.values,
+                livePriceCity = prices.location,
+                livePriceFetchedAt = now,
+                livePriceRefreshing = false,
+                livePriceStatus = "Updated for ${prices.location}${source?.let { " · $it" } ?: ""}",
+            )
+            merged.copy(snapshot = merged.snapshot.copy(trip = TripCalculator.compute(merged, merged.snapshot.route)))
+        }
+        DriveDashWidget().updateAll(ctx)
+        return true
+    }
     private suspend fun fetchLiveFuelPrices(city: String, now: Long): LiveFuelPrices? {
         val apiCity = apiCityName(city)
         val mitra = runCatching { api.apimitraFuel.city(apiCity) }.getOrNull()

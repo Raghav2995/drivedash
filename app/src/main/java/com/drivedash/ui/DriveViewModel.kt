@@ -19,6 +19,7 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
     private var attemptedVehicleLookup: String? = null
+    private var priceRefreshActive = false
 
     private fun engine() = RefreshEngine(getApplication())
 
@@ -42,6 +43,48 @@ class DriveViewModel(app: Application) : AndroidViewModel(app) {
         refresh(true)
     }
 
+    fun refreshLiveFuelPrices() {
+        if (priceRefreshActive) return
+        priceRefreshActive = true
+        viewModelScope.launch {
+            prefs.update { it.copy(livePriceRefreshing = true, livePriceStatus = "Finding your city…") }
+            try {
+                val savedCity = state.value?.snapshot?.locName?.takeIf { it.isNotBlank() }
+                val city = savedCity ?: LocationProvider.current(getApplication())?.let { fix ->
+                    LocationProvider.reverseName(getApplication(), fix.lat, fix.lng)
+                }
+                if (city.isNullOrBlank()) {
+                    prefs.update {
+                        it.copy(
+                            livePriceRefreshing = false,
+                            livePriceStatus = "Couldn't determine your city. Check location access and try again.",
+                        )
+                    }
+                    return@launch
+                }
+                val loaded = runCatching { engine().refreshLivePrices(city) }.getOrDefault(false)
+                if (!loaded) {
+                    prefs.update {
+                        it.copy(
+                            livePriceRefreshing = false,
+                            livePriceStatus = "No live prices returned for $city. Check your connection and retry.",
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                prefs.update {
+                    it.copy(
+                        livePriceRefreshing = false,
+                        livePriceStatus = "Couldn't refresh fuel prices. Check location and connection, then retry.",
+                    )
+                }
+            } finally {
+                priceRefreshActive = false
+            }
+        }
+    }
     fun ensureVehicleReferences() {
         state.value?.vehicle?.let { launchVehicleLookup(it) }
     }

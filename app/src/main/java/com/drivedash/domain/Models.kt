@@ -105,6 +105,8 @@ data class AppState(
     val livePrices: Map<String, Price> = emptyMap(),
     val livePriceCity: String? = null,
     val livePriceFetchedAt: Long = 0,
+    val livePriceRefreshing: Boolean = false,
+    val livePriceStatus: String? = null,
     val widgetRefreshing: Boolean = false,
     val fillUps: List<FillUp> = emptyList(),
 )
@@ -112,11 +114,11 @@ data class AppState(
 fun fuelCityKey(value: String?): String {
     val key = value?.lowercase(Locale.ROOT)?.filter(Char::isLetterOrDigit).orEmpty()
     return when {
-        key == "newdelhi" || key == "delhincr" || key.startsWith("newdelhi") -> "delhi"
-        key == "bengaluru" || key.startsWith("bangalore") -> "bangalore"
-        key == "bombay" || key.startsWith("mumbai") -> "mumbai"
-        key == "madras" || key.startsWith("chennai") -> "chennai"
-        key == "calcutta" || key.startsWith("kolkata") -> "kolkata"
+        "delhi" in key -> "delhi"
+        "bengaluru" in key || "bangalore" in key -> "bangalore"
+        "bombay" in key || "mumbai" in key -> "mumbai"
+        "madras" in key || "chennai" in key -> "chennai"
+        "calcutta" in key || "kolkata" in key -> "kolkata"
         else -> key
     }
 }

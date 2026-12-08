@@ -61,14 +61,18 @@ fun PricesScreen(s: AppState, onBack: () -> Unit, onSave: (Map<FuelType, Double>
         AppCard {
             Label("Live local prices")
             Note("Petrol and diesel prices are fetched for your city when available. Other fuels and tariffs can be added below as optional manual prices.")
-            Text(s.livePriceCity ?: "No live city price loaded", style = MaterialTheme.typography.titleMedium)
+            Text(s.livePriceCity ?: s.snapshot.locName ?: "No live city price loaded", style = MaterialTheme.typography.titleMedium)
+            if (s.livePriceRefreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            s.livePriceStatus?.let { Note(it) }
             keys.take(2).forEach { fuel ->
                 val price = s.livePrices[fuel.name]
                 InfoRow(fuel.label, price?.let { "${fmtAmount(it.value)} ${fuel.priceUnit}" } ?: "Unavailable")
                 if (price != null) Note("${price.source} · updated ${fmtAgo(price.updated)}")
             }
             Spacer(Modifier.height(6.dp))
-            OutlinedButton(onRefreshLive, Modifier.fillMaxWidth()) { Text("Refresh live prices") }
+            OutlinedButton(onRefreshLive, Modifier.fillMaxWidth(), enabled = !s.livePriceRefreshing) {
+                Text(if (s.livePriceRefreshing) "Refreshing…" else "Refresh live prices")
+            }
         }
         Note("Manual prices are optional. A saved manual price takes priority; choose “Use live prices” to clear all manual overrides and fall back to live data.")
         keys.forEach { k ->

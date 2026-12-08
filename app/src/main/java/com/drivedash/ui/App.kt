@@ -60,7 +60,7 @@ private fun DriveDashNavigation(
         composable("dashboard") { DashboardScreen(st, refreshing, { vm.refresh(true) }) { nav.navigate(it) } }
         composable("vehicle") { VehicleScreen(st, back, { nav.navigate("setup") }) { vm.retryVehiclePhoto() } }
         composable("places") { PlacesScreen(st, vm, back) }
-        composable("prices") { PricesScreen(st, back, { vm.savePrices(it) }) { vm.refresh(true) } }
+        composable("prices") { PricesScreen(st, back, { vm.savePrices(it) }) { vm.refreshLiveFuelPrices() } }
         composable("efficiency") { EfficiencyScreen(st, back) }
         composable("cost") { CostScreen(st, back) { nav.navigate("prices") } }
         composable("weather") { WeatherScreen(st, back) }
