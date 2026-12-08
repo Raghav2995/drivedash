@@ -20,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,23 @@ import com.drivedash.widget.DriveDashWidgetReceiver
 @Composable
 fun VehicleScreen(s: AppState, onBack: () -> Unit, edit: () -> Unit, retryPhoto: () -> Unit) = Page("Vehicle", onBack) {
     val v = s.vehicle
+    var imageFailed by remember(v?.imageUrl) { mutableStateOf(false) }
+    if (v?.imageUrl != null && !imageFailed) {
+        AsyncImage(
+            model = v.imageUrl,
+            contentDescription = v.title,
+            modifier = Modifier.fillMaxWidth().height(210.dp).clip(RoundedCornerShape(20.dp)),
+            contentScale = ContentScale.Crop,
+            onError = { imageFailed = true },
+        )
+    } else if (v != null) {
+        AppCard {
+            Text(
+                if (imageFailed) "The saved photo could not be loaded" else "No matching car photo has been found yet",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
     AppCard {
         if (v == null) Text("No vehicle configured") else {
             Text(v.title, style = MaterialTheme.typography.titleLarge)
